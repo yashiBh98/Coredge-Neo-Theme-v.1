@@ -1,0 +1,56 @@
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&family=Nunito:wght@400;500;600&display=swap');
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #F4F7F9; font-family: 'Nunito', system-ui, sans-serif; }
+
+.preview-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 24px 48px;
+}
+
+/* Section header */
+.preview-section-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.preview-section-title {
+  font-family: 'Montserrat', sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1A2B3C;
+}
+.preview-section-sub {
+  font-size: 13px;
+  color: #4B6278;
+  margin-top: 4px;
+}
+.preview-count {
+  font-family: 'Montserrat', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8FA3B1;
+  background: #E2E8ED;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Cards grid */
+.preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.preview-grid--3col {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* Divider */
+.preview-divider {
+  height: 1px;
+  background: #E2E8ED;
+  margin: 32px 0 24px;
+}

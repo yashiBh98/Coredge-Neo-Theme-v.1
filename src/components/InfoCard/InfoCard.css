@@ -1,0 +1,67 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   InfoCard  ·  Coredge Design System
+   Used for: Help, Contact Support, API Access, documentation links
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.ic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8ED;
+  border-radius: 12px;
+  padding: 20px;
+  box-sizing: border-box;
+  transition: box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.ic-card:hover {
+  border-color: #C9D8E2;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.ic-title {
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1A2B3C;
+  margin: 0;
+}
+
+.ic-description {
+  font-family: 'Nunito', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #4B6278;
+  margin: 0;
+  flex: 1;
+}
+
+.ic-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: 'Nunito', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: #00B09B;
+  margin-top: 4px;
+  transition: color 150ms ease;
+}
+
+.ic-cta:hover {
+  color: #008F7E;
+}
+
+.ic-cta:hover .ic-arrow { transform: translateX(3px); }
+
+.ic-arrow {
+  display: inline-flex;
+  align-items: center;
+  transition: transform 200ms ease;
+}

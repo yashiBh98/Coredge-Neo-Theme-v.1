@@ -1,0 +1,117 @@
+/* ─── Stepper ─────────────────────────────────────────────────────────────── */
+
+.stepper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ─── Step Card ───────────────────────────────────────────────────────────── */
+.step-card {
+  background-color: var(--color-surface-0);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  transition: border-color var(--transition-base), box-shadow var(--transition-base);
+}
+
+.step-card--active {
+  border-color: var(--color-brand-teal);
+  box-shadow: var(--shadow-sm);
+}
+
+.step-card--completed {
+  border-color: var(--color-border);
+  opacity: 0.85;
+}
+
+/* ─── Header ─────────────────────────────────────────────────────────────── */
+.step-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+}
+
+/* Step indicator circle */
+.step-card-indicator {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.step-card--active .step-card-indicator,
+.step-card--completed .step-card-indicator {
+  background-color: var(--color-brand-teal);
+  color: #FFFFFF;
+}
+
+.step-card--pending .step-card-indicator {
+  background-color: var(--color-surface-1);
+  border: 1.5px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.step-card-number {
+  font-family: var(--font-heading);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Meta */
+.step-card-meta {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.step-card-title {
+  font-family: var(--font-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  line-height: var(--leading-tight);
+}
+
+.step-card--pending .step-card-title {
+  color: var(--color-text-secondary);
+}
+
+.step-card-subtitle {
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+/* Badge row */
+.step-card-badge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.step-card-status-label {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* Content area */
+.step-card-content {
+  padding: 0 var(--space-6) var(--space-6);
+  border-top: 1px solid var(--color-surface-1);
+  padding-top: var(--space-5);
+  animation: stepFadeIn 200ms ease;
+}
+
+@keyframes stepFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
