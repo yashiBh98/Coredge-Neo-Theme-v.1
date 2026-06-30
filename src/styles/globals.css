@@ -8,7 +8,7 @@
 /* ─── ROOT TOKENS ──────────────────────────────────────────── */
 :root {
   /* Brand */
-  --color-brand-teal:     #00B09B;
+  --color-brand-teal:     #009B88;
   --color-brand-teal-dark:#008F7E;
   --color-brand-teal-light:#33C4B2;
   --color-brand-lime:     #8FCC28;
@@ -19,11 +19,11 @@
   --color-sidebar-bg:           #141F1A;
   --color-sidebar-hover:        #1E3028;
   --color-sidebar-active-bg:    #1E3D2E;
-  --color-sidebar-active-bar:   #00B09B;
+  --color-sidebar-active-bar:   #009B88;
   --color-sidebar-text:         #F1F1F1;
   --color-sidebar-text-active:  #FFFFFF;
   --color-sidebar-icon:         #F1F1F1;
-  --color-sidebar-icon-active:  #00B09B;
+  --color-sidebar-icon-active:  #009B88;
   --color-sidebar-section:      #F1F1F1;
   --color-sidebar-border:       #1E3028;
   --color-sidebar-logo-bg:      #0E1713;
@@ -37,13 +37,13 @@
   --color-surface-0:  #FFFFFF;
   --color-surface-1:  #F0F4F8;
   --color-border:     #E2E8ED;
-  --color-border-focus: #00B09B;
+  --color-border-focus: #009B88;
 
   /* Text */
   --color-text-primary:   #1A2B3C;
   --color-text-secondary: #4B6278;
   --color-text-muted:     #8FA3B1;
-  --color-text-link:      #00B09B;
+  --color-text-link:      #009B88;
 
   /* Semantic */
   --color-success:     #10B981;
@@ -74,8 +74,8 @@
   --color-database-bg: #ECFEFF;
 
   /* Summary Panel */
-  --color-summary-gradient-from: #6C63FF;
-  --color-summary-gradient-to:   #A78BFA;
+  --color-summary-gradient-from: #009B88;
+  --color-summary-gradient-to:   #8FCC28;
 
   /* ─── TYPOGRAPHY ─────────────────────────────────────────── */
   --font-heading: 'Nunito', system-ui, -apple-system, sans-serif;

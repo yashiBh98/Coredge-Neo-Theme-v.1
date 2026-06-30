@@ -42,13 +42,14 @@ const CREATE_MENU = [
   ]},
 ];
 
-export function Header({ region, user, onSearch, onCreateResource, onLogout, onManageAccount, onSwitchAdmin }) {
+export function Header({ region, user, onSearch, onCreateResource, onLogout, onManageAccount, onSwitchAdmin, onAdminToggle }) {
   const [searchValue,   setSearchValue]  = useState('');
   const [orgOpen,       setOrgOpen]      = useState(false);
   const [projectOpen,   setProjectOpen]  = useState(false);
   const [createOpen,    setCreateOpen]   = useState(false);
   const [userOpen,      setUserOpen]     = useState(false);
   const [regionOpen,    setRegionOpen]   = useState(false);
+  const [adminMode,     setAdminMode]    = useState(false);
   const [activeOrgId,   setActiveOrgId]  = useState('acme');
   const [activeProject, setActiveProject]= useState('Production');
   const [activeRegion,  setActiveRegion] = useState(
@@ -67,9 +68,14 @@ export function Header({ region, user, onSearch, onCreateResource, onLogout, onM
   };
 
   return (
-    <header className="header">
+    <header className={`header${adminMode ? ' header--admin' : ''}`}>
       {(orgOpen || projectOpen || createOpen || userOpen || regionOpen) && (
         <div className="header-overlay" onClick={closeAll} />
+      )}
+      {adminMode && (
+        <div className="header-admin-badge">
+          <span>⬡ ADMIN MODE</span>
+        </div>
       )}
 
       {/* Left: Org + Project selectors */}
@@ -209,6 +215,15 @@ export function Header({ region, user, onSearch, onCreateResource, onLogout, onM
 
       {/* Right: Actions */}
       <div className="header-right">
+        {/* Admin toggle */}
+        <button
+          className={`header-admin-btn${adminMode ? ' header-admin-btn--active' : ''}`}
+          onClick={() => { const next = !adminMode; setAdminMode(next); onAdminToggle?.(next); }}
+        >
+          <AdminIcon />
+          {adminMode ? 'Switch to project view' : 'Switch to Admin'}
+        </button>
+
         {/* Create split button */}
         <div className="header-create-split" style={{ position: 'relative' }}>
           <button className="header-create-btn" onClick={() => { onCreateResource?.('vm'); setCreateOpen(false); }}>
@@ -379,5 +394,6 @@ function SgIcon()     { return <svg width="14" height="14" viewBox="0 0 24 24" f
 function LbIcon()     { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><path d="M5 12l7-7 7 7"/></svg>; }
 function DbIcon()     { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4.03 3-9 3S3 13.66 3 12"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/></svg>; }
 function DnsMenuIcon(){ return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="4" rx="1"/><rect x="2" y="10" width="20" height="4" rx="1"/><rect x="2" y="17" width="20" height="4" rx="1"/></svg>; }
+function AdminIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>; }
 
 export default Header;

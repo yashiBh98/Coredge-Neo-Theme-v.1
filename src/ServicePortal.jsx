@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 // ─── DS Components ───────────────────────────────────────────────────────────
-import { Sidebar }        from './components/Sidebar/Sidebar';
+import { Sidebar, SupportSidebar } from './components/Sidebar/Sidebar';
 import { Header }         from './components/Header/Header';
 import { StatCard }       from './components/StatCard/StatCard';
 import { PageHeader }     from './components/PageHeader/PageHeader';
@@ -27,39 +27,123 @@ function StatusBadge({ status }) {
   return (
     <span className={`status-badge status-badge--${status}`}>
       <span className="status-badge__dot" />
-      {{ running: 'Running', stopped: 'Stopped', warning: 'Warning', pending: 'Pending' }[status] || status}
+      {{ running: 'Running', stopped: 'Stopped', warning: 'Warning', pending: 'Pending', active: 'Active', allocated: 'Allocated' }[status] || status}
     </span>
+  );
+}
+
+// Confirm dialog
+function ConfirmDialog({ title, message, dangerous, onConfirm, onCancel }) {
+  return (
+    <div className="confirm-overlay" onClick={onCancel}>
+      <div className="confirm-dialog" onClick={e => e.stopPropagation()}>
+        <div className={`confirm-dialog__header${dangerous ? ' confirm-dialog__header--danger' : ''}`}>
+          <span className="confirm-dialog__icon">{dangerous ? <WarningIcon /> : <InfoIcon />}</span>
+          <h3 className="confirm-dialog__title">{title}</h3>
+        </div>
+        <p className="confirm-dialog__message">{message}</p>
+        <div className="confirm-dialog__actions">
+          <button className="confirm-dialog__cancel" onClick={onCancel}>Cancel</button>
+          <button className={`confirm-dialog__confirm${dangerous ? ' confirm-dialog__confirm--danger' : ''}`} onClick={onConfirm}>
+            {dangerous ? `Yes, ${title}` : 'Confirm'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
 // Three-dot action menu
 function ActionMenu({ actions }) {
   const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const [popupStyle, setPopupStyle] = useState({});
+  const triggerRef = React.useRef(null);
+
+  const openMenu = (e) => {
+    e.stopPropagation();
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setPopupStyle({
+        top: rect.bottom + 4,
+        right: window.innerWidth - rect.right,
+      });
+    }
+    setOpen(p => !p);
+  };
+
   return (
     <div className="action-menu">
-      <button className="action-menu__trigger" onClick={() => setOpen(p => !p)}>
+      <button ref={triggerRef} className="action-menu__trigger" onClick={openMenu}>
         <DotsIcon />
       </button>
       {open && (
         <>
           <div className="action-menu__overlay" onClick={() => setOpen(false)} />
-          <div className="action-menu__popup">
-            {actions.map((a, i) => (
-              <button key={i} onClick={() => { a.onClick?.(); setOpen(false); }}
-                className={`action-menu__item${a.danger ? ' action-menu__item--danger' : ''}`}>
-                <span className="action-menu__item-icon">{a.icon}</span>
-                {a.label}
-              </button>
-            ))}
+          <div className="action-menu__popup" style={popupStyle}>
+            {actions.map((a, i) => {
+              if (a.label === 'separator') return <div key={i} className="action-menu__sep" />;
+              return (
+                <button key={i}
+                  onClick={e => {
+                    e.stopPropagation();
+                    if (a.confirm) {
+                      setOpen(false);
+                      setConfirm({ label: a.label, message: a.confirm, onConfirm: a.onClick });
+                    } else {
+                      a.onClick?.();
+                      setOpen(false);
+                    }
+                  }}
+                  className={`action-menu__item${a.danger ? ' action-menu__item--danger' : ''}`}>
+                  <span className="action-menu__item-icon">{a.icon}</span>
+                  {a.label}
+                </button>
+              );
+            })}
           </div>
         </>
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.label}
+          message={confirm.message}
+          dangerous={true}
+          onConfirm={() => { confirm.onConfirm?.(); setConfirm(null); }}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// Inline empty state
+function InlineEmptyState({ icon, title, message, ctaLabel, onCta }) {
+  return (
+    <div className="inline-empty">
+      <div className="inline-empty__icon">{icon}</div>
+      <p className="inline-empty__title">{title}</p>
+      <p className="inline-empty__msg">{message}</p>
+      {ctaLabel && (
+        <button className="inline-empty__cta" onClick={onCta}>{ctaLabel}</button>
       )}
     </div>
   );
 }
 
 // Data table
-function DataTable({ columns, rows, onRowClick }) {
+function DataTable({ columns, rows, onRowClick, emptyTitle, emptyMessage, onEmptyCta, emptyCta }) {
+  if (rows.length === 0) {
+    return (
+      <InlineEmptyState
+        icon={<EmptyBoxIcon />}
+        title={emptyTitle || 'No resources found'}
+        message={emptyMessage || 'Try adjusting your search or create a new resource.'}
+        ctaLabel={emptyCta}
+        onCta={onEmptyCta}
+      />
+    );
+  }
   return (
     <div className="data-table-wrap">
       <table className="data-table">
@@ -78,12 +162,46 @@ function DataTable({ columns, rows, onRowClick }) {
               style={onRowClick ? { cursor: 'pointer' } : undefined}
             >
               {columns.map(col => (
-                <td key={col.key}>{col.render(row)}</td>
+                <td key={col.key}>{col.render ? col.render(row) : (row[col.key] ?? '—')}</td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// Listing toolbar
+function ListingToolbar({ onRefresh, lastRefreshed }) {
+  const [showMeta, setShowMeta] = useState(!!lastRefreshed);
+
+  // Auto-dismiss "Updated just now" after 2.5 s
+  React.useEffect(() => {
+    if (!lastRefreshed) { setShowMeta(false); return; }
+    setShowMeta(true);
+    const t = setTimeout(() => setShowMeta(false), 2500);
+    return () => clearTimeout(t);
+  }, [lastRefreshed]);
+
+  return (
+    <div className="listing-toolbar">
+      <div className="listing-toolbar__group">
+        <button className="listing-toolbar__btn" title="Export">
+          <ExportIcon />
+        </button>
+        <button className="listing-toolbar__btn" title="Download">
+          <DownloadIcon />
+        </button>
+        <button className="listing-toolbar__btn" title="View Preferences">
+          <PrefsIcon />
+        </button>
+        {showMeta && (
+          <span className="listing-toolbar__refresh-meta listing-toolbar__refresh-meta--fade">
+            Updated just now
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -306,6 +424,279 @@ const ACTIVITY = [
 // PAGES
 // ══════════════════════════════════════════════════════════════════════════════
 
+// ─── Bento Widgets ───────────────────────────────────────────────────────────
+const RECENTLY_VIEWED_SERVICES = [
+  { id: 'svc-compute',    name: 'Compute',         desc: '24 active instances',         page: 'vms',              time: '10 min ago',  iconColor: '#3B82F6', iconBg: '#EFF6FF',  icon: 'compute'    },
+  { id: 'svc-storage',    name: 'Storage',         desc: '12 volumes, 3 buckets',        page: 'volumes',          time: '1 hour ago',  iconColor: '#F59E0B', iconBg: '#FFFBEB',  icon: 'storage'    },
+  { id: 'svc-networking', name: 'Networking',      desc: '4 VPCs, 3 load balancers',    page: 'vpc',              time: '2 hours ago', iconColor: '#10B981', iconBg: '#ECFDF5',  icon: 'networking' },
+  { id: 'svc-security',   name: 'Security',        desc: '5 security groups',            page: 'security-groups',  time: '3 hours ago', iconColor: '#8B5CF6', iconBg: '#F5F3FF',  icon: 'security'   },
+  { id: 'svc-monitoring', name: 'Monitoring',      desc: '3 active alerts',              page: 'monitoring',       time: 'Yesterday',   iconColor: '#EC4899', iconBg: '#FDF2F8',  icon: 'monitoring' },
+  { id: 'svc-database',   name: 'Managed Database',desc: '2 running instances',          page: 'managed-database', time: 'Yesterday',   iconColor: '#06B6D4', iconBg: '#ECFEFF',  icon: 'database'   },
+  { id: 'svc-dns',        name: 'DNS Management',  desc: '1 zone, 8 records',            page: 'dns',              time: '2 days ago',  iconColor: '#6366F1', iconBg: '#EEF2FF',  icon: 'dns'        },
+];
+
+// Support Centre — sample ticket data
+const SAMPLE_TICKETS = [
+  { id: 'TKT-4821', category: 'Compute',    subCategory: 'Virtual Machines', resource: 'web-prod-01',    subject: 'VM unreachable after snapshot restore',         status: 'open',    priority: 'critical', createdAt: 'Jun 18, 2026', updatedAt: '12 min ago'  },
+  { id: 'TKT-4815', category: 'Networking', subCategory: 'VPC',              resource: 'prod-vpc',       subject: 'High network latency on prod-vpc subnet',        status: 'open',    priority: 'high',     createdAt: 'Jun 29, 2026', updatedAt: '1 hour ago'  },
+  { id: 'TKT-4808', category: 'Storage',    subCategory: 'Object Storage',   resource: 'prod-bucket-01', subject: 'Object storage bucket ACL misconfiguration',     status: 'open',    priority: 'medium',   createdAt: 'Jun 27, 2026', updatedAt: '3 hours ago' },
+  { id: 'TKT-4790', category: 'Quota',      subCategory: 'Compute',          resource: '—',              subject: 'Quota increase request — vCPU',                  status: 'pending', priority: 'low',      createdAt: 'Jun 25, 2026', updatedAt: 'Yesterday'   },
+  { id: 'TKT-4782', category: 'Billing',    subCategory: 'Invoice',          resource: '—',              subject: 'Incorrect invoice amount for May 2026',          status: 'done',    priority: 'medium',   createdAt: 'Jun 20, 2026', updatedAt: 'Jun 24, 2026'},
+  { id: 'TKT-4775', category: 'Security',   subCategory: 'Security Groups',  resource: 'default-sg',     subject: 'Security group rule not applying to new instances', status: 'done', priority: 'high',     createdAt: 'Jun 15, 2026', updatedAt: 'Jun 18, 2026'},
+  { id: 'TKT-4766', category: 'Compute',    subCategory: 'Kubernetes',       resource: 'prod-k8s-01',    subject: 'Pod crash loop after node restart',              status: 'open',    priority: 'high',     createdAt: 'Jun 12, 2026', updatedAt: 'Jun 13, 2026'},
+  { id: 'TKT-4750', category: 'Storage',    subCategory: 'Volumes',          resource: 'vol-db-01',      subject: 'Volume attachment failing with timeout error',   status: 'done',    priority: 'medium',   createdAt: 'Jun 08, 2026', updatedAt: 'Jun 10, 2026'},
+];
+
+// Service icon map for recently viewed
+function RecentServiceIcon({ type, color }) {
+  const p = { width:'13', height:'13', viewBox:'0 0 24 24', fill:'none', stroke: color, strokeWidth:'2', strokeLinecap:'round', strokeLinejoin:'round' };
+  if (type === 'compute')    return <svg {...p}><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>;
+  if (type === 'storage')    return <svg {...p}><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>;
+  if (type === 'networking') return <svg {...p}><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v4M5 17l7-6 7 6"/></svg>;
+  if (type === 'security')   return <svg {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>;
+  if (type === 'monitoring') return <svg {...p}><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>;
+  if (type === 'database')   return <svg {...p}><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4.03 3-9 3S3 13.66 3 12"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/></svg>;
+  if (type === 'dns')        return <svg {...p}><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10"/></svg>;
+  return <svg {...p}><circle cx="12" cy="12" r="10"/></svg>;
+}
+
+/* ── Semicircular gauge chart ───────────────────────────────────────────── */
+function GaugeChart({ pct, color, size = 120 }) {
+  const r = 44, cx = size / 2, cy = Math.round(size * 0.64);
+  const bgPath   = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+  const angle    = Math.PI * (1 - Math.min(pct, 100) / 100);
+  const ex       = +(cx + r * Math.cos(angle)).toFixed(2);
+  const ey       = +(cy - r * Math.sin(angle)).toFixed(2);
+  const fillPath = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${ex} ${ey}`;
+  return (
+    <svg width={size} height={Math.round(size * 0.64)} viewBox={`0 0 ${size} ${Math.round(size * 0.64)}`}>
+      <path d={bgPath}   fill="none" stroke="#E5E7EB" strokeWidth="10" strokeLinecap="round" />
+      {pct > 0 && <path d={fillPath} fill="none" stroke={color}    strokeWidth="10" strokeLinecap="round" />}
+      <text x={cx} y={cy - 4} textAnchor="middle" fontSize="17" fontWeight="800"
+        fontFamily="Nunito, system-ui, sans-serif" fill="#1A2B3C">{pct}%</text>
+    </svg>
+  );
+}
+
+// ─── Support Card — reusable across Dashboard, Support Centre, Manager Overview ─
+function SupportCard({ onNavigate, compact = false }) {
+  const SUPPORT_DATA = {
+    open:     14,
+    critical:  3,
+    sla:      '98.2%',
+    avgReply: '2h 14m',
+    recent: [
+      { id: 'TKT-4821', title: 'VM unreachable after snapshot restore',  status: 'open',     priority: 'critical', updated: '12 min ago' },
+      { id: 'TKT-4815', title: 'High network latency on prod-vpc subnet', status: 'open',     priority: 'high',     updated: '1 hour ago' },
+      { id: 'TKT-4808', title: 'Object storage bucket ACL misconfiguration', status: 'open',  priority: 'medium',   updated: '3 hours ago' },
+      { id: 'TKT-4790', title: 'Quota increase request — vCPU',           status: 'pending',  priority: 'low',      updated: 'Yesterday' },
+    ],
+  };
+  const priorityStyle = {
+    critical: { bg: '#FEE2E2', color: '#DC2626' },
+    high:     { bg: '#FEF3C7', color: '#D97706' },
+    medium:   { bg: '#DBEAFE', color: '#2563EB' },
+    low:      { bg: '#F1F5F9', color: '#64748B' },
+  };
+  return (
+    <>
+      {/* Header — title + Raise a Ticket CTA + View All */}
+      <div className="dash-widget__header">
+        <div className="dash-widget__title-group">
+          <span className="dash-widget__eyebrow">Help &amp; Support</span>
+          <h3 className="dash-widget__title">Support Centre</h3>
+        </div>
+        <div className="dash-support-header-actions">
+          <button className="dash-support-raise-btn" onClick={() => onNavigate?.('support-overview')}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Raise a Ticket
+          </button>
+          <button className="dash-widget__action" onClick={() => onNavigate?.('support-overview')}>View All</button>
+        </div>
+      </div>
+
+      {/* Stat tiles */}
+      <div className="dash-support-stats">
+        <div className="dash-support-stat">
+          <span className="dash-support-stat__val">{SUPPORT_DATA.open}</span>
+          <span className="dash-support-stat__label">Open Tickets</span>
+        </div>
+        <div className="dash-support-stat dash-support-stat--critical">
+          <span className="dash-support-stat__val">{SUPPORT_DATA.critical}</span>
+          <span className="dash-support-stat__label">Critical</span>
+        </div>
+        <div className="dash-support-stat">
+          <span className="dash-support-stat__val">{SUPPORT_DATA.sla}</span>
+          <span className="dash-support-stat__label">SLA Compliance</span>
+        </div>
+        <div className="dash-support-stat">
+          <span className="dash-support-stat__val">{SUPPORT_DATA.avgReply}</span>
+          <span className="dash-support-stat__label">Avg. First Reply</span>
+        </div>
+      </div>
+
+      {/* Recent tickets list — no flex:1 stretch */}
+      <div className="dash-support-tickets">
+        {SUPPORT_DATA.recent.map(t => (
+          <div key={t.id} className="dash-support-ticket">
+            <div className="dash-support-ticket__left">
+              <span className="dash-support-ticket__id">{t.id}</span>
+              <span className="dash-support-ticket__title">{t.title}</span>
+            </div>
+            <div className="dash-support-ticket__right">
+              <span className="dash-support-ticket__priority"
+                style={{ background: priorityStyle[t.priority].bg, color: priorityStyle[t.priority].color }}>
+                {t.priority}
+              </span>
+              <span className="dash-support-ticket__time">{t.updated}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Footer pinned to bottom via margin-top: auto on the widget */}
+      <div className="dash-widget__footer dash-support-footer-pin">
+        <button className="dash-widget__footer-link" onClick={() => onNavigate?.('support-overview')}>
+          Go to Support Centre →
+        </button>
+      </div>
+    </>
+  );
+}
+
+function BentoWidgets({ onNavigate, QUICK_ACTIONS, USAGE_ITEMS, SERVICES_CATALOG }) {
+
+  const RTYPE_STYLE = {
+    VM:      { bg: '#EFF6FF', color: '#3B82F6' },
+    Volume:  { bg: '#FFFBEB', color: '#F59E0B' },
+    K8s:     { bg: '#F5F3FF', color: '#8B5CF6' },
+    VPC:     { bg: '#ECFDF5', color: '#10B981' },
+    Network: { bg: '#FDF2F8', color: '#EC4899' },
+  };
+
+  return (
+    <div className="dash-bento-grid">
+
+      {/* ── Row 1: Quick Create (3fr) + Recently Viewed (1fr) ─────────── */}
+
+      {/* Quick Create — 3/4 width, cards like service tiles */}
+      <div className="dash-widget dash-widget--col3">
+        <div className="dash-widget__header">
+          <div className="dash-widget__title-group">
+            <span className="dash-widget__eyebrow">Shortcuts</span>
+            <h3 className="dash-widget__title">Quick Create</h3>
+          </div>
+        </div>
+        <div className="dash-widget__body">
+          <div className="dash-qc-cards-grid">
+            {QUICK_ACTIONS.map(a => (
+              <div key={a.label} className="dash-qc-card" onClick={() => onNavigate(a.page)}>
+                <div className="dash-qc-card__top">
+                  <span className="dash-qc-card__icon" style={{ background: a.iconBg, color: a.iconColor }}>{a.icon}</span>
+                  <span className="dash-qc-card__status">AVAILABLE</span>
+                </div>
+                <div className="dash-qc-card__name">{a.label}</div>
+                <div className="dash-qc-card__desc">Spin up a new {a.label.toLowerCase()} resource in seconds.</div>
+                <div className="dash-qc-card__footer">
+                  <span className="dash-qc-card__cat" style={{ background: a.iconBg, color: a.iconColor }}>{a.cat.toUpperCase()}</span>
+                  <span className="dash-qc-card__open">Open →</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Recently Viewed Services — 1/4 width */}
+      <div className="dash-widget dash-widget--col1">
+        <div className="dash-widget__header">
+          <div className="dash-widget__title-group">
+            <span className="dash-widget__eyebrow">History</span>
+            <h3 className="dash-widget__title">Recently Viewed</h3>
+          </div>
+        </div>
+        <div className="dash-widget__body dash-widget__body--flush" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+          <div className="dash-recent-catalog-list dash-recent-catalog-list--fill">
+            {RECENTLY_VIEWED_SERVICES.slice(0, 4).map(item => (
+              <div key={item.id} className="dash-recent-svc-item dash-recent-svc-item--fill" onClick={() => onNavigate(item.page)}>
+                <div className="dash-recent-svc-icon" style={{ background: item.iconBg }}>
+                  <RecentServiceIcon type={item.icon} color={item.iconColor} />
+                </div>
+                <div className="dash-recent-svc-body">
+                  <span className="dash-recent-svc-name">{item.name}</span>
+                  <span className="dash-recent-svc-desc">{item.desc}</span>
+                </div>
+                <span className="dash-recent-svc-time">{item.time}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="dash-widget__footer">
+          <button className="dash-widget__footer-link" onClick={() => onNavigate('dashboard')}>View All Services</button>
+        </div>
+      </div>
+
+      {/* ── Row 2: Audit Log (1fr) + Quota (3fr) ──────────────────────── */}
+
+      {/* Audit Logs — 1/4 width, compact card list */}
+      <div className="dash-widget dash-widget--col1">
+        <div className="dash-widget__header">
+          <div className="dash-widget__title-group">
+            <span className="dash-widget__eyebrow">Audit Log</span>
+            <h3 className="dash-widget__title">Recent Activity</h3>
+          </div>
+          <button className="dash-widget__action" onClick={() => onNavigate('monitoring')}>View All</button>
+        </div>
+        <div className="dash-widget__body dash-widget__body--flush">
+          <div className="dash-audit-compact-list">
+            {ACTIVITY.slice(0, 6).map(item => {
+              const iconStyle = {
+                success: { bg: '#D1FAE5', color: '#059669' },
+                info:    { bg: '#DBEAFE', color: '#3B82F6' },
+                warning: { bg: '#FEF3C7', color: '#D97706' },
+                error:   { bg: '#FEE2E2', color: '#DC2626' },
+              }[item.type] || { bg: '#F1F5F9', color: '#64748B' };
+              const rtypeStyle = RTYPE_STYLE[item.rtype] || { bg: '#F1F5F9', color: '#64748B' };
+              return (
+                <div key={item.id} className="dash-audit-item">
+                  <div className="dash-audit-item__icon" style={{ background: iconStyle.bg, color: iconStyle.color }}>
+                    {item.type === 'success' && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>}
+                    {item.type === 'info'    && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>}
+                    {item.type === 'warning' && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>}
+                    {item.type === 'error'   && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>}
+                  </div>
+                  <div className="dash-audit-item__body">
+                    <div className="dash-audit-item__row1">
+                      <span className="dash-audit-item__action">{item.action}</span>
+                      <span className="dash-audit-item__time">{item.time}</span>
+                    </div>
+                    <div className="dash-audit-item__row2">
+                      <span className="dash-audit-item__resource">{item.resource}</span>
+                      <span className="dash-audit-item__badge" style={{ background: rtypeStyle.bg, color: rtypeStyle.color }}>{item.rtype}</span>
+                    </div>
+                    <div className="dash-audit-item__meta">
+                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10"/></svg>
+                      {item.region}
+                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: 5 }}><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                      {item.user}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Support — 3/4 width */}
+      <div className="dash-widget dash-widget--col3">
+        <SupportCard onNavigate={onNavigate} />
+      </div>
+
+    </div>
+  );
+}
+
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 function DashboardPage({ onNavigate }) {
   const now = new Date();
@@ -322,7 +713,9 @@ function DashboardPage({ onNavigate }) {
     { label: 'Object Bucket',      cat: 'Storage',    icon: <DashObjIcon />,     iconBg: '#FFFBEB', iconColor: '#F59E0B', page: 'create-bucket' },
     { label: 'Create VPC',         cat: 'Networking', icon: <DashVpcIcon />,     iconBg: '#ECFDF5', iconColor: '#10B981', page: 'create-vpc' },
     { label: 'Security Group',     cat: 'Networking', icon: <DashSgIcon />,      iconBg: '#ECFDF5', iconColor: '#10B981', page: 'security-groups' },
-    { label: 'Managed Database',   cat: 'Database',   icon: <DashDbIcon />,      iconBg: '#ECFEFF', iconColor: '#06B6D4', page: 'managed-database' },
+    { label: 'PostgreSQL',         cat: 'Database',   icon: <DashDbIcon />,      iconBg: '#ECFEFF', iconColor: '#06B6D4', page: 'managed-database' },
+    { label: 'MySQL',              cat: 'Database',   icon: <DashDbIcon />,      iconBg: '#E0F2FE', iconColor: '#0284C7', page: 'managed-database' },
+    { label: 'MongoDB',            cat: 'Database',   icon: <DashDbIcon />,      iconBg: '#F0FDF4', iconColor: '#16A34A', page: 'managed-database' },
     { label: 'DNS Zone',           cat: 'DNS',        icon: <DashDnsIcon />,     iconBg: '#F5F3FF', iconColor: '#8B5CF6', page: 'dns' },
   ];
 
@@ -335,7 +728,9 @@ function DashboardPage({ onNavigate }) {
     { name: 'VPC',              desc: 'Isolated virtual networks with custom subnets.',     category: 'Networking', categoryColor: '#10B981', categoryBg: '#ECFDF5', icon: <DashVpcIcon />,     iconBg: '#ECFDF5', iconColor: '#10B981', page: 'vpc',           status: 'Available' },
     { name: 'Security Groups',  desc: 'Stateful firewall rules for resource protection.',   category: 'Networking', categoryColor: '#10B981', categoryBg: '#ECFDF5', icon: <DashSgIcon />,      iconBg: '#F5F3FF', iconColor: '#8B5CF6', page: 'security-groups',status: 'Available'},
     { name: 'Load Balancer',    desc: 'Distribute ingress traffic across healthy targets.', category: 'Networking', categoryColor: '#10B981', categoryBg: '#ECFDF5', icon: <DashLbIcon />,      iconBg: '#FDF2F8', iconColor: '#EC4899', page: 'load-balancers',status: 'Beta'      },
-    { name: 'Managed Database', desc: 'Fully managed MySQL, PostgreSQL, and Redis.',        category: 'Database',   categoryColor: '#06B6D4', categoryBg: '#ECFEFF', icon: <DashDbIcon />,      iconBg: '#ECFEFF', iconColor: '#06B6D4', page: 'managed-database',status:'Available'},
+    { name: 'PostgreSQL',       desc: 'Managed PostgreSQL with automated backups and HA.',  category: 'Database',   categoryColor: '#06B6D4', categoryBg: '#ECFEFF', icon: <DashDbIcon />,      iconBg: '#ECFEFF', iconColor: '#06B6D4', page: 'managed-database', status: 'Available' },
+    { name: 'MySQL',            desc: 'Fully managed MySQL with read replicas and failover.',category: 'Database',   categoryColor: '#0284C7', categoryBg: '#E0F2FE', icon: <DashDbIcon />,      iconBg: '#E0F2FE', iconColor: '#0284C7', page: 'managed-database', status: 'Available' },
+    { name: 'MongoDB',          desc: 'Scalable managed MongoDB with sharding support.',    category: 'Database',   categoryColor: '#16A34A', categoryBg: '#F0FDF4', icon: <DashDbIcon />,      iconBg: '#F0FDF4', iconColor: '#16A34A', page: 'managed-database', status: 'Beta'      },
     { name: 'DNS Zones',        desc: 'Authoritative DNS with global propagation.',         category: 'DNS',        categoryColor: '#8B5CF6', categoryBg: '#F5F3FF', icon: <DashDnsIcon />,     iconBg: '#F5F3FF', iconColor: '#8B5CF6', page: 'dns',           status: 'Beta'      },
     { name: 'Monitoring',       desc: 'Real-time metrics, alerts, and unified dashboards.', category: 'Monitoring', categoryColor: '#EC4899', categoryBg: '#FDF2F8', icon: <DashMonitorIcon />, iconBg: '#FDF2F8', iconColor: '#EC4899', page: 'monitoring',    status: 'Available' },
     { name: 'Backup & Recovery',desc: 'Automated snapshot policies and point-in-time restore.',category:'Storage', categoryColor: '#F59E0B', categoryBg: '#FFFBEB', icon: <DashBackupIcon />,  iconBg: '#FFFBEB', iconColor: '#F59E0B', page: 'volume-snapshots',status: 'Preview' },
@@ -345,7 +740,7 @@ function DashboardPage({ onNavigate }) {
   const filteredSvcs = svcFilter === 'All' ? SERVICES_CATALOG : SERVICES_CATALOG.filter(s => s.category === svcFilter);
 
   const USAGE_ITEMS = [
-    { label: 'vCPU',          icon: <DashVmIcon />,      accentColor: '#00B09B', used: 64,   quota: 80,  unit: 'cores', pct: 80 },
+    { label: 'vCPU',          icon: <DashVmIcon />,      accentColor: '#009B88', used: 64,   quota: 80,  unit: 'cores', pct: 80 },
     { label: 'Memory (RAM)',  icon: <DashMonitorIcon />, accentColor: '#3B82F6', used: 240,  quota: 400, unit: 'GB',    pct: 60 },
     { label: 'Block Storage', icon: <DashVolumeIcon />,  accentColor: '#F59E0B', used: 12.4, quota: 30,  unit: 'TB',    pct: 41 },
     { label: 'Network Out',   icon: <DashLbIcon />,      accentColor: '#8B5CF6', used: 7.8,  quota: 10,  unit: 'Gbps',  pct: 78 },
@@ -363,7 +758,7 @@ function DashboardPage({ onNavigate }) {
   const STATS = [
     {
       val: 24, label: 'Total Instances', sub: '↑ +2 this week',
-      accent: '#00B09B', pillBg: '#ECFDF9', pillColor: '#059669',
+      accent: '#009B88', pillBg: '#ECFDF9', pillColor: '#059669',
       iconBg: '#ECFDF9', iconColor: '#059669', icon: <DashVmIcon />,
       details: [{ val: 18, lbl: 'Running' }, { val: 3, lbl: 'Stopped' }, { val: 3, lbl: 'Pending' }],
     },
@@ -435,6 +830,9 @@ function DashboardPage({ onNavigate }) {
         </div>
       </div>
 
+      {/* ── Bento Widgets ──────────────────────────────────────── */}
+      <BentoWidgets onNavigate={onNavigate} QUICK_ACTIONS={QUICK_ACTIONS} USAGE_ITEMS={USAGE_ITEMS} SERVICES_CATALOG={SERVICES_CATALOG} />
+
       {/* ── Available Services — full width ────────────────────── */}
       <div className="services-section">
         <div className="services-section-header">
@@ -470,142 +868,6 @@ function DashboardPage({ onNavigate }) {
         </div>
       </div>
 
-      {/* ── Lower: left stack + right activity ─────────────────── */}
-      <div className="dash-lower">
-
-        {/* Left: Quick Actions → Quick Links → Quota stacked */}
-        <div className="dash-lower__left">
-
-          {/* Quick Actions */}
-          <div className="panel-card">
-            <div className="panel-card__header">
-              <div>
-                <p className="section-eyebrow">Create</p>
-                <h3 className="panel-card__title" style={{ margin: 0 }}>Quick Actions</h3>
-              </div>
-            </div>
-            <div className="dash-actions-grid">
-              {QUICK_ACTIONS.map(a => (
-                <button key={a.label} className="dash-action-tile" onClick={() => onNavigate(a.page)}>
-                  <div className="dash-action-tile__top">
-                    <span className="dash-action-icon" style={{ background: a.iconBg, color: a.iconColor }}>{a.icon}</span>
-                    <span className="dash-action-tile__arrow">→</span>
-                  </div>
-                  <div className="dash-action-label">{a.label}</div>
-                  <div className="dash-action-cat">{a.cat}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Quick Links */}
-          <div className="panel-card">
-            <div className="panel-card__header">
-              <div>
-                <p className="section-eyebrow">Navigate</p>
-                <h3 className="panel-card__title" style={{ margin: 0 }}>Quick Links</h3>
-              </div>
-            </div>
-            <div className="quick-links-grid">
-              {QUICK_LINKS.map(l => (
-                <button key={l.label} className="quick-link-card" onClick={() => onNavigate(l.page)}>
-                  <span className="quick-link-card__icon" style={{ background: l.iconBg, color: l.iconColor }}>{l.icon}</span>
-                  <span className="quick-link-card__body">
-                    <span className="quick-link-card__title">{l.label}</span>
-                    <span className="quick-link-card__desc">{l.desc}</span>
-                  </span>
-                  {l.count != null && (
-                    <span className="quick-link-card__count" style={{ color: l.countColor }}>{l.count}</span>
-                  )}
-                  <span className="quick-link-card__arrow">→</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Resource Usage / Quota */}
-          <div className="panel-card">
-            <div className="panel-card__header">
-              <div>
-                <p className="section-eyebrow">Quota & Utilisation</p>
-                <h3 className="panel-card__title" style={{ margin: 0 }}>Resource Usage</h3>
-              </div>
-              <button className="panel-card__view-all" onClick={() => onNavigate('quota')}>Manage Quotas</button>
-            </div>
-            <div className="usage-list">
-              {USAGE_ITEMS.map(u => {
-                const level = u.pct >= 85 ? 'crit' : u.pct >= 65 ? 'warn' : 'ok';
-                const levelLabel = { ok: 'Healthy', warn: 'Warning', crit: 'Critical' }[level];
-                const remaining = (u.quota - u.used).toFixed(u.used % 1 !== 0 ? 1 : 0);
-                return (
-                  <div key={u.label} className="usage-row-item">
-                    <div className="usage-row-item__header">
-                      <div className="usage-row-item__left">
-                        <span className="usage-row-item__icon" style={{ color: u.accentColor, background: u.accentColor + '18' }}>{u.icon}</span>
-                        <span className="usage-row-item__label">{u.label}</span>
-                      </div>
-                      <div className="usage-row-item__right">
-                        <span className="usage-row-item__nums">
-                          <span style={{ color: u.accentColor, fontWeight: 700 }}>{u.used}</span>
-                          <span className="usage-row-item__sep"> / {u.quota} {u.unit}</span>
-                        </span>
-                        <span className={`usage-card__badge usage-card__badge--${level}`}>{levelLabel}</span>
-                      </div>
-                    </div>
-                    <div className="usage-bar-track">
-                      <div className={`usage-bar-fill usage-bar-fill--${level}`} style={{ width: `${u.pct}%` }} />
-                    </div>
-                    <div className="usage-row-item__footer">
-                      <span>{u.pct}% utilized</span>
-                      <span>{remaining} {u.unit} free</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Recent Activity — spans full left height */}
-        <div className="panel-card dash-lower__activity">
-          <div className="panel-card__header">
-            <div>
-              <p className="section-eyebrow">Audit Log</p>
-              <h3 className="panel-card__title" style={{ margin: 0 }}>Recent Activity</h3>
-            </div>
-            <button className="panel-card__view-all">View All</button>
-          </div>
-          <div className="activity-list">
-            {ACTIVITY.map(item => (
-              <div key={item.id} className={`activity-item activity-item--${item.type}`}>
-                <div className={`activity-icon activity-icon--${item.type}`}>
-                  <ActivityTypeIcon type={item.type} />
-                </div>
-                <div className="activity-body">
-                  <div className="activity-header-row">
-                    <span className="activity-action">{item.action}</span>
-                    <span className="activity-time">{item.time}</span>
-                  </div>
-                  <div className="activity-resource-row">
-                    <span className="activity-resource-name">{item.resource}</span>
-                    <span className={`activity-rtype activity-rtype--${item.rtype.toLowerCase()}`}>{item.rtype}</span>
-                  </div>
-                  <div className="activity-meta-row">
-                    <span className="activity-meta-item">
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10"/></svg>
-                      {item.region}
-                    </span>
-                    <span className="activity-meta-item">
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                      {item.user}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
@@ -684,12 +946,25 @@ function VirtualMachinesPage({ onNavigate }) {
       key: 'actions', label: '', width: '50px',
       render: v => (
         <ActionMenu actions={[
-          { label: 'View Details',  icon: <LinkIcon /> },
-          { label: 'Take Snapshot', icon: <CopyIcon /> },
+          { label: 'Shutoff',     icon: <StopIcon />,    danger: true, confirm: `Shut off "${v.name}"? The VM will be powered down immediately.` },
+          { label: 'Pause',       icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> },
+          { label: 'Reboot',      icon: <RefreshIcon />, confirm: `Reboot "${v.name}"? The VM will restart gracefully.` },
+          { label: 'Hard Reboot', icon: <RefreshIcon />, danger: true, confirm: `Hard reboot "${v.name}"? This forcefully restarts the VM and may cause data loss.` },
+          { label: 'Suspend',     icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="M9 8v8M15 8v8"/></svg>, confirm: `Suspend "${v.name}"?` },
+          { label: 'Lock',        icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> },
+          { label: 'separator' },
           { label: 'Resize',        icon: <ResizeIcon /> },
-          { label: 'Reboot',        icon: <RefreshIcon /> },
-          { label: v.status === 'running' ? 'Shut Off' : 'Start', icon: v.status === 'running' ? <StopIcon /> : <PlayIcon /> },
-          { label: 'Delete',        icon: <TrashIcon />, danger: true },
+          { label: 'Manage Labels', icon: <TagIcon /> },
+          { label: 'separator' },
+          { label: 'Take Snapshot',        icon: <CopyIcon />, confirm: `Take a snapshot of "${v.name}"?` },
+          { label: 'Attach Volume',        icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg> },
+          { label: 'Attach Network',       icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v4M5 17l7-6 7 6"/></svg> },
+          { label: 'Attach Security Group', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> },
+          { label: 'separator' },
+          { label: 'Console',      icon: <LinkIcon /> },
+          { label: 'Console Logs', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg> },
+          { label: 'separator' },
+          { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `Delete "${v.name}"? This will permanently destroy the VM and all locally attached ephemeral storage. This action cannot be undone.` },
         ]} />
       ),
     },
@@ -729,15 +1004,18 @@ function VirtualMachinesPage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input"
-            value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, IP or VPC…" />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input"
+              value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search by name, IP or VPC…" />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_VMS.length} instances</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_VMS.length} instances</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={v => onNavigate('vm-detail', v.id)} />
@@ -1500,12 +1778,12 @@ function VolumesPage({ onNavigate }) {
     )},
     { key: 'zone', label: 'Zone', width: '80px', render: v => <span className="cell-muted" style={{ fontSize: 12 }}>{v.zone}</span> },
     { key: 'created', label: 'Created', width: '120px', render: v => <span className="cell-muted" style={{ fontSize: 12 }}>{v.created}</span> },
-    { key: 'actions', label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: v => (
+      <ActionMenu actions={[
+        { label: 'Edit',            icon: <EditIcon /> },
+        { label: 'Attach / Detach', icon: <LinkIcon /> },
+        { label: 'Delete',          icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${v.name}'. This action cannot be undone and all data on this volume will be permanently destroyed.` },
+      ]} />
     )},
   ];
 
@@ -1546,14 +1824,17 @@ function VolumesPage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search by name or VPC…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search by name or VPC…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_VOLUMES.length} volumes</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_VOLUMES.length} volumes</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={v => onNavigate('volume-detail', v.id)} />
@@ -1996,12 +2277,11 @@ function VolumeSnapshotsPage({ onNavigate }) {
         : <span className="cell-muted">—</span>
     )},
     { key: 'created', label: 'Created', width: '120px', render: s => <span className="cell-muted" style={{ fontSize: 12 }}>{s.created}</span> },
-    { key: 'actions', label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: s => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${s.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -2042,14 +2322,17 @@ function VolumeSnapshotsPage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search by name or volume…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search by name or volume…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_VOL_SNAPSHOTS.length} snapshots</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_VOL_SNAPSHOTS.length} snapshots</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} />
@@ -2339,12 +2622,11 @@ function NetworkingPage({ onNavigate }) {
     )},
     { key: 'created',   label: 'Created',      width: '120px', render: v => <span className="cell-muted" style={{ fontSize: 12 }}>{v.created}</span> },
     { key: 'updatedAt', label: 'Last Updated', width: '120px', render: v => <span className="cell-muted" style={{ fontSize: 12 }}>{v.updatedAt}</span> },
-    { key: 'actions', label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: v => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${v.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -2385,14 +2667,17 @@ function NetworkingPage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search VPCs…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search VPCs…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_VPCS.length} VPCs</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_VPCS.length} VPCs</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={v => onNavigate('vpc-detail', v.id)} />
@@ -3708,6 +3993,15 @@ function ActivityTypeIcon({ type }) {
   return <svg {...p} viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>;
 }
 
+// Additional icons
+function ExportIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>; }
+function PrefsIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>; }
+function DotsHIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>; }
+function TagIcon() { return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>; }
+function WarningIcon() { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>; }
+function InfoIcon() { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>; }
+function EmptyBoxIcon() { return <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>; }
+
 // Category icon for resource overview / project stats
 function ResourceIcon({ category, small }) {
   const s = small ? 14 : 20;
@@ -3769,7 +4063,22 @@ function MonitorLineChart({ data, color, gradId, height = 100 }) {
 
 function VMDetailOverview({ vm, detail }) {
   return (
-    <div className="vm-bento">
+    <div>
+      {/* Overview heading + quick actions — matches Snapshots tab style */}
+      <div className="vm-dtsec__hdr">
+        <h3 className="vm-dtsec__title">Overview</h3>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button className="vm-dh__btn vm-dh__btn--ghost">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/><line x1="12" y1="9" x2="12" y2="15"/><line x1="9" y1="12" x2="15" y2="12"/></svg>
+            Add Volume
+          </button>
+          <button className="vm-dh__btn vm-dh__btn--ghost"><CopyIcon /> Snapshot</button>
+          <button className="vm-dh__btn vm-dh__btn--ghost"><ResizeIcon /> Resize</button>
+          <button className="vm-dh__btn vm-dh__btn--ghost"><RefreshIcon /> Reboot</button>
+        </div>
+      </div>
+
+      <div className="vm-bento">
       {/* Row 1 col 1–2: General Info — spans 2 cols */}
       <div className="vm-bento-card vm-bento-card--span2">
         <p className="vm-bento-eyebrow">General Information</p>
@@ -3857,6 +4166,7 @@ function VMDetailOverview({ vm, detail }) {
           </div>
         </div>
       </div>
+    </div>
     </div>
   );
 }
@@ -4151,12 +4461,28 @@ function VMDetailPage({ vmId, onNavigate }) {
           </div>
         </div>
         <div className="vm-dh__actions">
-          <button className="vm-dh__btn vm-dh__btn--ghost"><RefreshIcon /> Reboot</button>
-          <button className="vm-dh__btn vm-dh__btn--ghost">
-            {vm.status === 'running' ? <><StopIcon /> Shut Off</> : <><PlayIcon /> Start</>}
-          </button>
           <button className="vm-dh__btn vm-dh__btn--primary"><LinkIcon /> Launch Console</button>
-          <button className="vm-dh__btn vm-dh__btn--danger"><TrashIcon /> Delete</button>
+          <ActionMenu actions={[
+            { label: 'Shutoff',      icon: <StopIcon />,    danger: true, confirm: `Shut off "${vm.name}"? The VM will be powered down immediately.` },
+            { label: 'Pause',        icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> },
+            { label: 'Reboot',       icon: <RefreshIcon />, confirm: `Reboot "${vm.name}"? The VM will restart gracefully.` },
+            { label: 'Hard Reboot',  icon: <RefreshIcon />, danger: true, confirm: `Hard reboot "${vm.name}"? This forcefully restarts the VM and may cause data loss.` },
+            { label: 'Suspend',      icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="M9 8v8M15 8v8"/></svg>, confirm: `Suspend "${vm.name}"?` },
+            { label: 'Lock',         icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> },
+            { label: 'separator' },
+            { label: 'Resize',        icon: <ResizeIcon /> },
+            { label: 'Manage Labels', icon: <TagIcon /> },
+            { label: 'separator' },
+            { label: 'Take Snapshot',         icon: <CopyIcon />, confirm: `Take a snapshot of "${vm.name}"?` },
+            { label: 'Attach Volume',          icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg> },
+            { label: 'Attach Network',         icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v4M5 17l7-6 7 6"/></svg> },
+            { label: 'Attach Security Group',  icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> },
+            { label: 'separator' },
+            { label: 'Console',      icon: <LinkIcon /> },
+            { label: 'Console Logs', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg> },
+            { label: 'separator' },
+            { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `Delete "${vm.name}"? This will permanently destroy the VM and all locally attached ephemeral storage. This action cannot be undone.` },
+          ]} />
         </div>
       </div>
 
@@ -4810,12 +5136,11 @@ function VMSnapshotsPage({ onNavigate }) {
         : <span className="cell-muted">—</span>
     )},
     { key: 'created', label: 'Created', width: '120px', render: s => <span className="cell-muted" style={{ fontSize: 12 }}>{s.created}</span> },
-    { key: 'actions', label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: s => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${s.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -4855,18 +5180,21 @@ function VMSnapshotsPage({ onNavigate }) {
       </div>
 
       {/* Filter bar */}
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input
-            className="filter-bar__search-input"
-            placeholder="Search by name or virtual machine…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input
+              className="filter-bar__search-input"
+              placeholder="Search by name or virtual machine…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_SNAPSHOTS.length} snapshots</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_SNAPSHOTS.length} snapshots</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} />
@@ -5490,12 +5818,11 @@ function ObjectStoragePage({ onNavigate }) {
     )},
     { key: 'az',     label: 'Zone',    width: '70px', render: b => <span className="cell-muted" style={{ fontSize: 12 }}>{b.az}</span> },
     { key: 'created',label: 'Created', width: '110px', render: b => <span className="cell-muted" style={{ fontSize: 12 }}>{b.created}</span> },
-    { key: 'actions',label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: b => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${b.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -5536,14 +5863,17 @@ function ObjectStoragePage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search buckets…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search buckets…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_BUCKETS.length} buckets</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_BUCKETS.length} buckets</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={b => onNavigate('bucket-detail', b.id)} />
@@ -5920,12 +6250,11 @@ function FileStoragePage({ onNavigate }) {
     )},
     { key: 'created',  label: 'Created',      width: '120px', render: f => <span className="cell-muted" style={{ fontSize: 12 }}>{f.created}</span> },
     { key: 'updated',  label: 'Last Updated', width: '130px', render: f => <span className="cell-muted" style={{ fontSize: 12 }}>{f.updatedAt}</span> },
-    { key: 'actions',  label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions',  label: '', width: '50px', render: f => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${f.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -5966,14 +6295,17 @@ function FileStoragePage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search file storage…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search file storage…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_FILE_STORAGES.length} instances</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_FILE_STORAGES.length} instances</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={f => onNavigate('file-storage-detail', f.id)} />
@@ -6575,12 +6907,11 @@ function LoadBalancerPage({ onNavigate }) {
     )},
     { key: 'created', label: 'Created',      width: '115px', render: lb => <span className="cell-muted" style={{ fontSize: 12 }}>{lb.created}</span> },
     { key: 'updated', label: 'Last Updated', width: '120px', render: lb => <span className="cell-muted" style={{ fontSize: 12 }}>{lb.updatedAt}</span> },
-    { key: 'actions', label: '', width: '40px', render: () => (
-      <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px 6px', borderRadius: 6 }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--color-surface-1)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-        <DotsIcon />
-      </button>
+    { key: 'actions', label: '', width: '50px', render: lb => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon /> },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `You are about to delete '${lb.name}'. This action cannot be undone.` },
+      ]} />
     )},
   ];
 
@@ -6621,14 +6952,17 @@ function LoadBalancerPage({ onNavigate }) {
         ))}
       </div>
 
-      <div className="filter-bar">
-        <div className="filter-bar__search">
-          <span className="filter-bar__search-icon"><SearchIcon /></span>
-          <input className="filter-bar__search-input" placeholder="Search load balancers…"
-            value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search load balancers…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_LBS.length} load balancers</span>
         </div>
-        <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
-        <span className="filter-bar__count">{filtered.length} of {SAMPLE_LBS.length} load balancers</span>
+        <ListingToolbar lastRefreshed="just now" />
       </div>
 
       <DataTable columns={columns} rows={filtered} onRowClick={lb => onNavigate('lb-detail', lb.id)} />
@@ -7908,22 +8242,2000 @@ function ConfigureRoutingPage({ vsId, onNavigate }) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// SECURITY GROUPS & NAT GATEWAY
+// ══════════════════════════════════════════════════════════════════════════════
+
+/* ── Sample data ──────────────────────────────────────────────────────────── */
+const SAMPLE_SECURITY_GROUPS = [
+  { id: 'sg-001', name: 'web-servers-sg',      managedBy: 'john.doe', status: 'active',  created: '2 days ago',  updated: '1 hour ago'   },
+  { id: 'sg-002', name: 'db-access-sg',        managedBy: 'sarah.k',  status: 'active',  created: '5 days ago',  updated: '3 hours ago'  },
+  { id: 'sg-003', name: 'lb-frontend-sg',      managedBy: 'admin',    status: 'active',  created: '1 week ago',  updated: '1 day ago'    },
+  { id: 'sg-004', name: 'k8s-cluster-sg',      managedBy: 'john.doe', status: 'pending', created: '2 weeks ago', updated: '5 days ago'   },
+  { id: 'sg-005', name: 'test-security-group', managedBy: 'user',     status: 'active',  created: '3 days ago',  updated: '2 hours ago'  },
+];
+
+const SG_RULES_DATA = {
+  'sg-001': [
+    { id: 'r001', direction: 'Inbound',  port: '80',  network: '0.0.0.0/0',    protocol: 'TCP', ipVersion: 'IPv4', created: '2 days ago', status: 'active' },
+    { id: 'r002', direction: 'Inbound',  port: '443', network: '0.0.0.0/0',    protocol: 'TCP', ipVersion: 'IPv4', created: '2 days ago', status: 'active' },
+    { id: 'r003', direction: 'Outbound', port: '22',  network: '10.0.0.0/8',   protocol: 'TCP', ipVersion: 'IPv4', created: '1 day ago',  status: 'active' },
+  ],
+  'sg-002': [
+    { id: 'r004', direction: 'Inbound',  port: '5432',network: '10.0.1.0/24',  protocol: 'TCP', ipVersion: 'IPv4', created: '5 days ago', status: 'active' },
+    { id: 'r005', direction: 'Inbound',  port: '3306',network: '10.0.2.0/24',  protocol: 'TCP', ipVersion: 'IPv4', created: '4 days ago', status: 'active' },
+  ],
+  'sg-003': [
+    { id: 'r006', direction: 'Inbound',  port: '80',  network: '0.0.0.0/0',    protocol: 'TCP', ipVersion: 'IPv4', created: '1 week ago',  status: 'active' },
+    { id: 'r007', direction: 'Inbound',  port: '443', network: '0.0.0.0/0',    protocol: 'TCP', ipVersion: 'IPv4', created: '1 week ago',  status: 'active' },
+  ],
+  'sg-004': [],
+  'sg-005': [
+    { id: 'r009', direction: 'Inbound',  port: '80',  network: '0.0.0.0/0',    protocol: 'TCP', ipVersion: 'IPv4', created: '3 days ago', status: 'active' },
+  ],
+};
+
+const SAMPLE_NATS = [
+  { id: 'nat-001', name: 'Public-IP_765', status: 'allocated', targetIp: '10.1.2.108', publicIp: '192.168.1.20', allocated: '1 day ago',   az: 'AZ1', resourceType: 'Virtual Machine', resource: 'web-prod-01'   },
+  { id: 'nat-002', name: 'Public-IP_312', status: 'allocated', targetIp: '10.1.3.42',  publicIp: '192.168.1.35', allocated: '3 days ago',  az: 'AZ2', resourceType: 'Load Balancer',   resource: 'lb-prod-01'    },
+  { id: 'nat-003', name: 'Public-IP_891', status: 'pending',   targetIp: '10.1.4.101', publicIp: '192.168.2.10', allocated: '1 week ago',  az: 'AZ1', resourceType: 'Virtual Machine', resource: 'db-master-01'  },
+  { id: 'nat-004', name: 'Public-IP_234', status: 'allocated', targetIp: '10.2.1.55',  publicIp: '192.168.2.44', allocated: '2 weeks ago', az: 'AZ3', resourceType: 'Virtual Machine', resource: 'app-server-02' },
+];
+
+const NAT_POLICY_RULES = {
+  'nat-001': [
+    { id: 'pr-001', name: 'policy_rule-98', protocol: 'TCP', port: '80',  source: '10.0.0.0/24',  action: 'Allow', created: '1 day ago',    updated: '1 day ago'    },
+    { id: 'pr-002', name: 'policy_rule-99', protocol: 'TCP', port: '443', source: '10.0.1.0/24',  action: 'Allow', created: '12 hours ago', updated: '12 hours ago' },
+  ],
+  'nat-002': [
+    { id: 'pr-003', name: 'allow-http',     protocol: 'TCP', port: '80',  source: '0.0.0.0/0',    action: 'Allow', created: '3 days ago',   updated: '3 days ago'   },
+  ],
+  'nat-003': [],
+  'nat-004': [
+    { id: 'pr-004', name: 'block-dns',      protocol: 'UDP', port: '53',  source: '172.16.0.0/12',action: 'Deny',  created: '2 weeks ago',  updated: '1 week ago'   },
+  ],
+};
+
+const PREDEFINED_PORT_MAP = {
+  'HTTP (port 80)':   '80',
+  'HTTPS (port 443)': '443',
+  'SSH (port 22)':    '22',
+  'Custom':           '',
+};
+
+/* ── Info notice ──────────────────────────────────────────────────────────── */
+function InfoNotice({ children }) {
+  return (
+    <div className="portal-info-notice">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+      </svg>
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/* ── Toast notification ───────────────────────────────────────────────────── */
+function PortalToast({ message, onDismiss }) {
+  React.useEffect(() => { const t = setTimeout(onDismiss, 3500); return () => clearTimeout(t); }, [onDismiss]);
+  return (
+    <div className="portal-toast portal-toast--success">
+      <span className="portal-toast__icon">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+      </span>
+      <span className="portal-toast__message">{message}</span>
+      <button className="portal-toast__close" onClick={onDismiss}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+  );
+}
+
+/* ── Staged Rules Table (shared) ─────────────────────────────────────────── */
+function StagedRulesTable({ rules, onRemove }) {
+  if (!rules.length) return null;
+  return (
+    <div style={{ marginTop: 16 }}>
+      <p className="sg-staged-label">Staged Rules ({rules.length})</p>
+      <div className="data-table-wrap">
+        <table className="data-table" style={{ fontSize: 12 }}>
+          <thead>
+            <tr>
+              <th>Protocol</th><th>IP Version</th><th>Direction</th>
+              <th>Predefined Port</th><th>Port No.</th><th>Network Address</th>
+              <th style={{ width: 40 }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rules.map(r => (
+              <tr key={r.id}>
+                <td><span className="sg-proto-badge">{r.protocol}</span></td>
+                <td>{r.ipVersion}</td>
+                <td><span className={`sg-dir-badge sg-dir-badge--${r.direction.toLowerCase()}`}>{r.direction}</span></td>
+                <td>{r.predefinedPort}</td>
+                <td><span className="cell-mono">{r.portNum || '—'}</span></td>
+                <td><span className="cell-mono">{r.network}</span></td>
+                <td>
+                  <button className="sg-delete-rule-btn" onClick={() => onRemove(r.id)} title="Remove rule">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ── Rule Form Fields (shared) ───────────────────────────────────────────── */
+function RuleFormFields({ ruleForm, setRF }) {
+  return (
+    <div className="vm-form-grid">
+      <div className="vm-field">
+        <label className="vm-label">Protocol <span className="vm-req">*</span></label>
+        <select className="vm-select" value={ruleForm.protocol} onChange={e => setRF('protocol', e.target.value)}>
+          <option value="">Select protocol</option>
+          {['TCP','UDP','All TCP','All UDP','ICMP'].map(p => <option key={p}>{p}</option>)}
+        </select>
+      </div>
+      <div className="vm-field">
+        <label className="vm-label">IP Version <span className="vm-req">*</span></label>
+        <select className="vm-select" value={ruleForm.ipVersion} onChange={e => setRF('ipVersion', e.target.value)}>
+          <option value="">Select version</option>
+          {['IPv4','IPv6'].map(v => <option key={v}>{v}</option>)}
+        </select>
+      </div>
+      <div className="vm-field">
+        <label className="vm-label">Direction <span className="vm-req">*</span></label>
+        <select className="vm-select" value={ruleForm.direction} onChange={e => setRF('direction', e.target.value)}>
+          <option value="">Select direction</option>
+          {['Inbound','Outbound'].map(d => <option key={d}>{d}</option>)}
+        </select>
+      </div>
+      <div className="vm-field">
+        <label className="vm-label">Predefined Ports <span className="vm-req">*</span></label>
+        <select className="vm-select" value={ruleForm.predefinedPort} onChange={e => setRF('predefinedPort', e.target.value)}>
+          <option value="">Select port</option>
+          {Object.keys(PREDEFINED_PORT_MAP).map(p => <option key={p}>{p}</option>)}
+        </select>
+      </div>
+      <div className="vm-field" style={{ gridColumn: '1 / -1' }}>
+        <label className="vm-label">Network Address <span className="vm-req">*</span></label>
+        <input className="vm-input" placeholder="e.g. 0.0.0.0/0"
+          value={ruleForm.network} onChange={e => setRF('network', e.target.value)} />
+        <span className="vm-field-hint">Enter a valid CIDR range (e.g. 0.0.0.0/0 for all traffic).</span>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SECURITY GROUPS — Listing
+   ═══════════════════════════════════════════════════════════════════════════ */
+function SecurityGroupsPage({ onNavigate }) {
+  const [search, setSearch] = useState('');
+  const filtered = SAMPLE_SECURITY_GROUPS.filter(sg =>
+    sg.name.toLowerCase().includes(search.toLowerCase()) ||
+    sg.managedBy.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const columns = [
+    { key: 'name', label: 'Name', render: sg => (
+      <div>
+        <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 13 }}>{sg.name}</div>
+        <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)', marginTop: 2 }}>{sg.id}</div>
+      </div>
+    )},
+    { key: 'managedBy', label: 'Managed By', render: sg => <span className="cell-mono">{sg.managedBy}</span> },
+    { key: 'status', label: 'Status', width: '120px', render: sg => <StatusBadge status={sg.status} /> },
+    { key: 'created', label: 'Created', width: '130px', render: sg => <span className="cell-muted">{sg.created}</span> },
+    { key: 'updated', label: 'Last Updated', width: '130px', render: sg => <span className="cell-muted">{sg.updated}</span> },
+    { key: 'actions', label: '', width: '50px', render: sg => (
+      <ActionMenu actions={[
+        { label: 'View Details', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>, onClick: () => onNavigate('security-group-detail', sg.id) },
+        { label: 'Add Rule', icon: <PlusIcon />, onClick: () => onNavigate('create-sg-rule', sg.id) },
+        { label: 'separator' },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `Delete security group "${sg.name}"? This will remove all associated rules.`, onClick: () => {} },
+      ]} />
+    )},
+  ];
+
+  return (
+    <div>
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)} items={[{ label: 'Networking' }, { label: 'Security Groups' }]} />
+      <PageHeader
+        icon={<ShieldSvg />}
+        title="Security Groups"
+        subtitle="Virtual firewalls controlling inbound and outbound traffic"
+        actions={
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <Button variant="ghost" size="sm" icon={<RefreshIcon />}>Refresh</Button>
+            <Button variant="primary" size="sm" icon={<PlusIcon />} onClick={() => onNavigate('create-security-group')}>
+              Create Security Group
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="vm-metric-row">
+        {[
+          { label: 'Total',   val: SAMPLE_SECURITY_GROUPS.length,                                          accent: '#6366F1', bg: '#EEF2FF', icon: <ShieldSvg /> },
+          { label: 'Active',  val: SAMPLE_SECURITY_GROUPS.filter(s => s.status === 'active').length,       accent: '#10B981', bg: '#ECFDF5', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg> },
+          { label: 'Pending', val: SAMPLE_SECURITY_GROUPS.filter(s => s.status === 'pending').length,      accent: '#F59E0B', bg: '#FFFBEB', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> },
+        ].map(m => (
+          <div key={m.label} className="vm-metric-card" style={{ borderTopColor: m.accent }}>
+            <div className="vm-metric-card__icon" style={{ background: m.bg, color: m.accent }}>{m.icon}</div>
+            <div className="vm-metric-card__body">
+              <div className="vm-metric-card__val" style={{ color: m.accent }}>{m.val}</div>
+              <div className="vm-metric-card__label">{m.label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search security groups…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_SECURITY_GROUPS.length} groups</span>
+        </div>
+        <ListingToolbar lastRefreshed="just now" />
+      </div>
+
+      <DataTable columns={columns} rows={filtered} onRowClick={sg => onNavigate('security-group-detail', sg.id)} />
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SECURITY GROUPS — Create
+   ═══════════════════════════════════════════════════════════════════════════ */
+function CreateSecurityGroupPage({ onNavigate }) {
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState('');
+  const [ruleForm, setRuleFormState] = useState({ protocol: '', ipVersion: '', direction: '', predefinedPort: '', network: '' });
+  const [stagedRules, setStagedRules] = useState([]);
+  const [toast, setToast] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [rulesEnabled, setRulesEnabled] = useState(false);
+
+  const STEP_DEFS = [
+    { title: 'Basic Details',        sub: 'Name your security group',                                             optional: false },
+    { title: 'Security Group Rules', sub: 'Define traffic rules — can be added or modified later',                optional: true  },
+  ];
+
+  const setRF = (k, v) => setRuleFormState(prev => ({ ...prev, [k]: v }));
+  const ruleFormComplete = ruleForm.protocol && ruleForm.ipVersion && ruleForm.direction && ruleForm.predefinedPort && ruleForm.network.trim();
+
+  const addRule = () => {
+    if (!ruleFormComplete) return;
+    setStagedRules(prev => [...prev, { id: `s-${Date.now()}`, ...ruleForm, portNum: PREDEFINED_PORT_MAP[ruleForm.predefinedPort] }]);
+    setRuleFormState({ protocol: '', ipVersion: '', direction: '', predefinedPort: '', network: '' });
+  };
+
+  const handleCreate = () => {
+    if (!name.trim() || creating) return;
+    setCreating(true);
+    setTimeout(() => {
+      setCreating(false);
+      setToast('Your Security group has been created.');
+      setTimeout(() => { setToast(null); onNavigate('security-groups'); }, 2500);
+    }, 1200);
+  };
+
+  const ShieldIconSm = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>;
+  const RulesIconSm  = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>;
+
+  const SUMMARY = [
+    { label: 'Name',        value: name || '—',                                                    icon: <ShieldIconSm /> },
+    { label: 'Rules Count', value: stagedRules.length ? `${stagedRules.length} rule(s)` : 'None',  icon: <RulesIconSm /> },
+  ];
+
+  const isFormComplete = !!name.trim();
+
+  const renderStepContent = i => {
+    if (i === 0) return (
+      <div className="vm-step-body">
+        <div className="vm-form-grid">
+          <div className="vm-field" style={{ gridColumn: '1 / -1' }}>
+            <label className="vm-label">Name <span className="vm-req">*</span></label>
+            <input className="vm-input" placeholder="e.g. test-security-group" value={name} onChange={e => setName(e.target.value)} />
+            <span className="vm-field-hint">Use a unique, descriptive name. Allowed: letters, numbers, hyphens.</span>
+          </div>
+        </div>
+      </div>
+    );
+    if (i === 1) return (
+      <div className="vm-step-body">
+        <InfoNotice>Consumed Rules: {stagedRules.length} | Max Rule Limit: 100</InfoNotice>
+        <div style={{ marginTop: 14 }}>
+          <RuleFormFields ruleForm={ruleForm} setRF={setRF} />
+          <button className="sg-add-rule-btn" disabled={!ruleFormComplete} onClick={addRule}>
+            <PlusIcon /> Add Rule
+          </button>
+          <StagedRulesTable rules={stagedRules} onRemove={id => setStagedRules(prev => prev.filter(r => r.id !== id))} />
+        </div>
+      </div>
+    );
+    return null;
+  };
+
+  return (
+    <div>
+      {toast && <PortalToast message={toast} onDismiss={() => setToast(null)} />}
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[{ label: 'Networking' }, { label: 'Security Groups', path: 'security-groups' }, { label: 'Create Security Group' }]} />
+      <PageHeader icon={<ShieldSvg />} title="Create Security Group"
+        subtitle="Define a virtual firewall to control inbound and outbound traffic"
+        showBack onBack={() => onNavigate('security-groups')} />
+
+      <div className="create-layout">
+        <div className="create-main">
+          <div className="step-wizard">
+            {STEP_DEFS.map((s, i) => {
+              const status = i === step ? 'active' : i < step ? 'completed' : 'pending';
+              return (
+                <div key={i} className={`step-wizard__card step-wizard__card--${status}`}>
+                  <button className="step-wizard__header" onClick={() => setStep(p => p === i ? -1 : i)}>
+                    <div className="step-wizard__indicator">{status === 'completed' ? '✓' : i + 1}</div>
+                    <div className="step-wizard__meta">
+                      <span className="step-wizard__title">{s.title}</span>
+                      <span className="step-wizard__subtitle">{s.sub}</span>
+                    </div>
+                    {s.optional && (
+                      <div className="vm-toggle-wrap" onClick={e => { e.stopPropagation(); setRulesEnabled(v => !v); }}>
+                        <div className={`vm-toggle${rulesEnabled ? ' vm-toggle--on' : ''}`}><div className="vm-toggle__thumb" /></div>
+                        <span className="vm-toggle__lbl">{rulesEnabled ? 'On' : 'Off'}</span>
+                      </div>
+                    )}
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                      style={{ marginLeft: 8, flexShrink: 0, transition: 'transform 200ms', transform: step === i ? 'rotate(180deg)' : 'none', color: 'var(--color-text-muted)' }}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  {step === i && (
+                    <div className="step-wizard__content">
+                      {s.optional && !rulesEnabled
+                        ? <p className="vm-hint" style={{ margin: 0 }}>Enable the toggle above to configure this optional step.</p>
+                        : renderStepContent(i)
+                      }
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="vm-summary">
+          <div className="vm-summary__head">
+            <div className="vm-summary__head-icon"><ShieldSvg /></div>
+            <div>
+              <h3 className="vm-summary__title">Security Group Summary</h3>
+              <p className="vm-summary__subtitle">Review before creating</p>
+            </div>
+          </div>
+          <div className="vm-summary__rows">
+            {SUMMARY.map(r => (
+              <div key={r.label} className="vm-summary__row">
+                <span className="vm-summary__row-icon">{r.icon}</span>
+                <span className="vm-summary__key">{r.label}</span>
+                <span className={`vm-summary__val${r.value === '—' ? ' vm-summary__val--empty' : ''}`}>{r.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="vm-summary__footer">
+            <button
+              className={`vm-summary__cta${!isFormComplete ? ' vm-summary__cta--disabled' : ''}${creating ? ' vm-summary__cta--loading' : ''}`}
+              disabled={!isFormComplete || creating}
+              onClick={handleCreate}>
+              {creating ? <><span className="vm-cta-spinner" /> Creating…</> : 'Create Security Group'}
+            </button>
+            {!isFormComplete && <p className="vm-summary__cta-hint">Fill all required fields to enable</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SECURITY GROUPS — Detail
+   ═══════════════════════════════════════════════════════════════════════════ */
+function SecurityGroupDetailPage({ sgId, onNavigate }) {
+  const [tab, setTab] = useState('overview');
+  const sg = SAMPLE_SECURITY_GROUPS.find(s => s.id === sgId) || SAMPLE_SECURITY_GROUPS[0];
+  const rules = SG_RULES_DATA[sg.id] || [];
+
+  const ruleColumns = [
+    { key: 'direction', label: 'Direction', render: r => <span className={`sg-dir-badge sg-dir-badge--${r.direction.toLowerCase()}`}>{r.direction}</span> },
+    { key: 'port',      label: 'Port',      render: r => <span className="sg-port-badge">{r.port}</span> },
+    { key: 'network',   label: 'Network',   render: r => <span className="cell-mono">{r.network}</span> },
+    { key: 'protocol',  label: 'Protocol',  render: r => <span className="sg-proto-badge">{r.protocol}</span> },
+    { key: 'ipVersion', label: 'IP Version' },
+    { key: 'created',   label: 'Created',   render: r => <span className="cell-muted">{r.created}</span> },
+    { key: 'status',    label: 'Status',    render: r => <StatusBadge status={r.status} /> },
+    { key: 'actions',   label: '', width: '50px', render: r => (
+      <ActionMenu actions={[
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: 'Delete this rule?', onClick: () => {} },
+      ]} />
+    )},
+  ];
+
+  return (
+    <div>
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[{ label: 'Networking' }, { label: 'Security Groups', path: 'security-groups' }, { label: sg.name }]} />
+
+      <div className="vm-dh">
+        <div className="vm-dh__left">
+          <div className="vm-dh__icon" style={{ width: 52, height: 52, background: '#F5F3FF', color: '#8B5CF6' }}>
+            <ShieldSvg />
+          </div>
+          <div className="vm-dh__info">
+            <h1 className="vm-dh__name">{sg.name}</h1>
+            <div className="vm-dh__meta">
+              <StatusBadge status={sg.status} />
+              <span className="vm-dh__meta-sep">·</span>
+              <span className="vm-dh__meta-item">Managed by <strong>{sg.managedBy}</strong></span>
+            </div>
+          </div>
+        </div>
+        <div className="vm-dh__actions">
+          <ActionMenu actions={[
+            { label: 'Add Rule', icon: <PlusIcon />, onClick: () => onNavigate('create-sg-rule', sg.id) },
+            { label: 'separator' },
+            { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `Delete security group "${sg.name}"?`, onClick: () => onNavigate('security-groups') },
+          ]} />
+        </div>
+      </div>
+
+      <div className="vm-dtabs">
+        {[['overview', 'Overview'], ['rules', 'Security Group Rules']].map(([k, l]) => (
+          <button key={k} className={`vm-dtab${tab === k ? ' vm-dtab--active' : ''}`} onClick={() => setTab(k)}>
+            {l}{k === 'rules' && <span className="sg-tab-count">{rules.length}</span>}
+          </button>
+        ))}
+      </div>
+
+      <div className="vm-dtab-body">
+        {tab === 'overview' && (
+          <div className="vm-bento">
+            {/* Card 1 — General Info (span 2) */}
+            <div className="vm-bento-card vm-bento-card--span2">
+              <p className="vm-bento-eyebrow">General Information</p>
+              <div className="vm-bento-kv-grid">
+                {[
+                  { k: 'Group ID',      v: sg.id,         mono: true },
+                  { k: 'Managed By',    v: sg.managedBy,  mono: true },
+                  { k: 'External',      v: 'No' },
+                  { k: 'Attached With', v: 'None' },
+                  { k: 'Created',       v: sg.created },
+                  { k: 'Last Updated',  v: sg.updated },
+                ].map(({ k, v, mono }) => (
+                  <div key={k} className="vm-bento-kv">
+                    <span className="vm-bento-kv__label">{k}</span>
+                    <span className={`vm-bento-kv__val${mono ? ' vm-bento-kv__val--mono' : ''}`}>{v}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Card 2 — Rules Summary */}
+            <div className="vm-bento-card">
+              <p className="vm-bento-eyebrow">Rules Summary</p>
+              <div className="vm-bento-specs">
+                {[
+                  { abbr: 'IN',  label: 'Inbound Rules',  val: `${rules.filter(r => r.direction === 'Inbound').length} rules`,  color: '#10B981', bg: '#ECFDF5' },
+                  { abbr: 'OUT', label: 'Outbound Rules', val: `${rules.filter(r => r.direction === 'Outbound').length} rules`, color: '#3B82F6', bg: '#EFF6FF' },
+                  { abbr: 'TOT', label: 'Total Rules',    val: `${rules.length} / 100`,                                         color: '#8B5CF6', bg: '#F5F3FF' },
+                ].map(s => (
+                  <div key={s.label} className="vm-bento-spec">
+                    <div className="vm-bento-spec__badge" style={{ background: s.bg, color: s.color }}>{s.abbr}</div>
+                    <div>
+                      <div className="vm-bento-spec__val">{s.val}</div>
+                      <div className="vm-bento-spec__sub">{s.label}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'rules' && (
+          <div className="vm-dtsec">
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+              <Button variant="primary" size="sm" icon={<PlusIcon />} onClick={() => onNavigate('create-sg-rule', sg.id)}>
+                Create Security Group Rule
+              </Button>
+            </div>
+            <DataTable columns={ruleColumns} rows={rules} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SECURITY GROUPS — Create Rule
+   ═══════════════════════════════════════════════════════════════════════════ */
+function CreateSGRulePage({ sgId, onNavigate }) {
+  const sg = SAMPLE_SECURITY_GROUPS.find(s => s.id === sgId) || SAMPLE_SECURITY_GROUPS[0];
+  const existing = (SG_RULES_DATA[sg.id] || []).length;
+  const [step, setStep] = useState(0);
+  const [ruleForm, setRuleFormState] = useState({ protocol: '', ipVersion: '', direction: '', predefinedPort: '', network: '' });
+  const [stagedRules, setStagedRules] = useState([]);
+  const [toast, setToast] = useState(null);
+  const [creating, setCreating] = useState(false);
+
+  const STEP_DEFS = [
+    { title: 'Rule Details', sub: 'Define the traffic rule parameters', optional: false },
+  ];
+
+  const setRF = (k, v) => setRuleFormState(prev => ({ ...prev, [k]: v }));
+  const ruleFormComplete = ruleForm.protocol && ruleForm.ipVersion && ruleForm.direction && ruleForm.predefinedPort && ruleForm.network.trim();
+
+  const addRule = () => {
+    if (!ruleFormComplete) return;
+    setStagedRules(prev => [...prev, { id: `s-${Date.now()}`, ...ruleForm, portNum: PREDEFINED_PORT_MAP[ruleForm.predefinedPort] }]);
+    setRuleFormState({ protocol: '', ipVersion: '', direction: '', predefinedPort: '', network: '' });
+  };
+
+  const handleCreate = () => {
+    if (!stagedRules.length || creating) return;
+    setCreating(true);
+    setTimeout(() => {
+      setCreating(false);
+      setToast('Your Security group rule has been created.');
+      setTimeout(() => { setToast(null); onNavigate('security-group-detail', sg.id); }, 2500);
+    }, 1000);
+  };
+
+  return (
+    <div>
+      {toast && <PortalToast message={toast} onDismiss={() => setToast(null)} />}
+      <Breadcrumb
+        onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[
+          { label: 'Networking' },
+          { label: 'Security Groups', path: 'security-groups' },
+          { label: sg.name, onClickOverride: () => onNavigate('security-group-detail', sg.id) },
+          { label: 'Create Rule' },
+        ]}
+      />
+      <PageHeader icon={<ShieldSvg />} title="Create Security Group Rule"
+        subtitle={`Add traffic rules to ${sg.name}`}
+        showBack onBack={() => onNavigate('security-group-detail', sg.id)} />
+
+      <InfoNotice>Consumed Rules: {existing + stagedRules.length} | Max Rule Limit: 100</InfoNotice>
+
+      <div style={{ marginTop: 16 }}>
+        <div className="step-wizard">
+          {STEP_DEFS.map((s, i) => {
+            const status = i === step ? 'active' : i < step ? 'completed' : 'pending';
+            return (
+              <div key={i} className={`step-wizard__card step-wizard__card--${status}`}>
+                <button className="step-wizard__header" onClick={() => setStep(p => p === i ? -1 : i)}>
+                  <div className="step-wizard__indicator">{status === 'completed' ? '✓' : i + 1}</div>
+                  <div className="step-wizard__meta">
+                    <span className="step-wizard__title">{s.title}</span>
+                    <span className="step-wizard__subtitle">{s.sub}</span>
+                  </div>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                    style={{ marginLeft: 8, flexShrink: 0, transition: 'transform 200ms', transform: step === i ? 'rotate(180deg)' : 'none', color: 'var(--color-text-muted)' }}>
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                {step === i && (
+                  <div className="step-wizard__content">
+                    <div className="vm-step-body">
+                      <RuleFormFields ruleForm={ruleForm} setRF={setRF} />
+                      <button className="sg-add-rule-btn" disabled={!ruleFormComplete} onClick={addRule}>
+                        <PlusIcon /> Add Rule
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {stagedRules.length > 0 && (
+          <div className="step-wizard__card" style={{ padding: '16px 18px', marginTop: 8 }}>
+            <StagedRulesTable rules={stagedRules} onRemove={id => setStagedRules(prev => prev.filter(r => r.id !== id))} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+              <Button variant="primary" size="sm" disabled={creating} onClick={handleCreate}>
+                {creating ? 'Creating…' : 'Create'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NAT GATEWAY — Listing
+   ═══════════════════════════════════════════════════════════════════════════ */
+function NATGatewayPage({ onNavigate }) {
+  const [search, setSearch] = useState('');
+  const filtered = SAMPLE_NATS.filter(n =>
+    n.name.toLowerCase().includes(search.toLowerCase()) ||
+    n.publicIp.includes(search) || n.targetIp.includes(search)
+  );
+
+  const columns = [
+    { key: 'name', label: 'Name', render: n => (
+      <div>
+        <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 13 }}>{n.name}</div>
+        <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)', marginTop: 2 }}>{n.id}</div>
+      </div>
+    )},
+    { key: 'status',   label: 'Status',    width: '120px', render: n => <StatusBadge status={n.status} /> },
+    { key: 'targetIp', label: 'Target IP', render: n => <span className="cell-mono">{n.targetIp}</span> },
+    { key: 'publicIp', label: 'Public IP', render: n => (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span className="cell-mono">{n.publicIp}</span>
+        <button className="nat-copy-btn" title="Copy public IP" onClick={e => { e.stopPropagation(); navigator.clipboard?.writeText(n.publicIp); }}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      </div>
+    )},
+    { key: 'allocated', label: 'Allocated', width: '130px', render: n => <span className="cell-muted">{n.allocated}</span> },
+    { key: 'actions', label: '', width: '50px', render: n => (
+      <ActionMenu actions={[
+        { label: 'View Details',    icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>, onClick: () => onNavigate('nat-detail', n.id) },
+        { label: 'Add Policy Rule', icon: <PlusIcon />, onClick: () => onNavigate('add-policy-rule', n.id) },
+        { label: 'separator' },
+        { label: 'Release IP', icon: <TrashIcon />, danger: true, confirm: `Release public IP "${n.name}"? This will remove the allocation.`, onClick: () => {} },
+      ]} />
+    )},
+  ];
+
+  return (
+    <div>
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)} items={[{ label: 'Security' }, { label: 'NAT Gateway' }]} />
+      <PageHeader
+        icon={<NetworkSvg />}
+        title="NAT Gateway"
+        subtitle="Manage public IP allocations for private subnet resources"
+        actions={
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <Button variant="ghost" size="sm" icon={<RefreshIcon />}>Refresh</Button>
+            <Button variant="primary" size="sm" icon={<PlusIcon />} onClick={() => onNavigate('allocate-public-ip')}>
+              Allocate Public IPs
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="vm-metric-row">
+        {[
+          { label: 'Total',     val: SAMPLE_NATS.length,                                          accent: '#6366F1', bg: '#EEF2FF', icon: <NetworkSvg /> },
+          { label: 'Allocated', val: SAMPLE_NATS.filter(n => n.status === 'allocated').length,    accent: '#10B981', bg: '#ECFDF5', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg> },
+          { label: 'Pending',   val: SAMPLE_NATS.filter(n => n.status === 'pending').length,      accent: '#F59E0B', bg: '#FFFBEB', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> },
+        ].map(m => (
+          <div key={m.label} className="vm-metric-card" style={{ borderTopColor: m.accent }}>
+            <div className="vm-metric-card__icon" style={{ background: m.bg, color: m.accent }}>{m.icon}</div>
+            <div className="vm-metric-card__body">
+              <div className="vm-metric-card__val" style={{ color: m.accent }}>{m.val}</div>
+              <div className="vm-metric-card__label">{m.label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" placeholder="Search by name or IP…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_NATS.length} allocations</span>
+        </div>
+        <ListingToolbar lastRefreshed="just now" />
+      </div>
+
+      <DataTable columns={columns} rows={filtered} onRowClick={n => onNavigate('nat-detail', n.id)} />
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NAT GATEWAY — Allocate Public IP
+   ═══════════════════════════════════════════════════════════════════════════ */
+function AllocatePublicIPPage({ onNavigate }) {
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState({ ipName: '', az: '', resourceType: '', resource: '', targetIp: '' });
+  const [toast, setToast] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+
+  const STEP_DEFS = [
+    { title: 'Basic Details',     sub: 'Name the public IP and select an availability zone', optional: false },
+    { title: 'Resource Mapping',  sub: 'Link this IP to a specific resource',                optional: false },
+  ];
+
+  const RESOURCE_OPTIONS = {
+    'Virtual Machine': ['web-prod-01','db-master-01','app-server-02','worker-node-01'],
+    'Load Balancer':   ['lb-prod-01','lb-staging-01','lb-internal-01'],
+  };
+  const TARGET_IPS = {
+    'web-prod-01':    ['10.1.2.108','10.1.2.109'],
+    'db-master-01':   ['10.1.4.101'],
+    'app-server-02':  ['10.2.1.55','10.2.1.56'],
+    'worker-node-01': ['10.1.5.22'],
+    'lb-prod-01':     ['10.0.1.100','10.0.1.101'],
+    'lb-staging-01':  ['10.0.2.100'],
+    'lb-internal-01': ['10.0.3.100'],
+  };
+
+  const isComplete = form.ipName.trim() && form.az && form.resourceType && form.resource && form.targetIp;
+
+  const handleAllocate = () => {
+    if (!isComplete || creating) return;
+    setCreating(true);
+    setTimeout(() => {
+      setCreating(false);
+      setToast('Your Public IP has been allocated successfully.');
+      setTimeout(() => { setToast(null); onNavigate('nat-gateway'); }, 2500);
+    }, 1200);
+  };
+
+  const IpIconSm  = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>;
+  const AzIconSm  = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>;
+  const ResIconSm = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>;
+
+  const SUMMARY = [
+    { label: 'IP Name',           value: form.ipName       || '—', icon: <IpIconSm />  },
+    { label: 'Availability Zone', value: form.az           || '—', icon: <AzIconSm />  },
+    { label: 'Resource Type',     value: form.resourceType || '—', icon: <ResIconSm /> },
+    { label: 'Resource',          value: form.resource     || '—', icon: <ResIconSm /> },
+    { label: 'Target IP',         value: form.targetIp     || '—', icon: <IpIconSm />  },
+  ];
+
+  const renderStepContent = i => {
+    if (i === 0) return (
+      <div className="vm-step-body">
+        <div className="vm-form-grid">
+          <div className="vm-field">
+            <label className="vm-label">IP Name <span className="vm-req">*</span></label>
+            <input className="vm-input" placeholder="e.g. Public-IP_765" value={form.ipName} onChange={e => setF('ipName', e.target.value)} />
+            <span className="vm-field-hint">A unique name to identify this public IP allocation.</span>
+          </div>
+          <div className="vm-field">
+            <label className="vm-label">Availability Zone <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.az} onChange={e => setF('az', e.target.value)}>
+              <option value="">Select zone</option>
+              {['AZ1','AZ2','AZ3'].map(z => <option key={z}>{z}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+    );
+    if (i === 1) return (
+      <div className="vm-step-body">
+        <div className="vm-form-grid">
+          <div className="vm-field">
+            <label className="vm-label">Resource Type <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.resourceType}
+              onChange={e => { setF('resourceType', e.target.value); setF('resource', ''); setF('targetIp', ''); }}>
+              <option value="">Select type</option>
+              {['Virtual Machine', 'Load Balancer'].map(t => <option key={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="vm-field">
+            <label className="vm-label">{form.resourceType || 'Resource'} <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.resource} disabled={!form.resourceType}
+              onChange={e => { setF('resource', e.target.value); setF('targetIp', ''); }}>
+              <option value="">Select {form.resourceType?.toLowerCase() || 'resource'}</option>
+              {(RESOURCE_OPTIONS[form.resourceType] || []).map(r => <option key={r}>{r}</option>)}
+            </select>
+          </div>
+          <div className="vm-field" style={{ gridColumn: '1 / -1' }}>
+            <label className="vm-label">Target IP <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.targetIp} disabled={!form.resource}
+              onChange={e => setF('targetIp', e.target.value)}>
+              <option value="">Select target IP</option>
+              {(TARGET_IPS[form.resource] || []).map(ip => <option key={ip}>{ip}</option>)}
+            </select>
+            <span className="vm-field-hint">The internal IP of the selected resource to map to the public IP.</span>
+          </div>
+        </div>
+      </div>
+    );
+    return null;
+  };
+
+  return (
+    <div>
+      {toast && <PortalToast message={toast} onDismiss={() => setToast(null)} />}
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[{ label: 'Security' }, { label: 'NAT Gateway', path: 'nat-gateway' }, { label: 'Allocate Public IP' }]} />
+      <PageHeader icon={<NetworkSvg />} title="Allocate Public IP"
+        subtitle="Map a public IP address to a private resource"
+        showBack onBack={() => onNavigate('nat-gateway')} />
+
+      <div className="create-layout">
+        <div className="create-main">
+          <div className="step-wizard">
+            {STEP_DEFS.map((s, i) => {
+              const status = i === step ? 'active' : i < step ? 'completed' : 'pending';
+              return (
+                <div key={i} className={`step-wizard__card step-wizard__card--${status}`}>
+                  <button className="step-wizard__header" onClick={() => setStep(p => p === i ? -1 : i)}>
+                    <div className="step-wizard__indicator">{status === 'completed' ? '✓' : i + 1}</div>
+                    <div className="step-wizard__meta">
+                      <span className="step-wizard__title">{s.title}</span>
+                      <span className="step-wizard__subtitle">{s.sub}</span>
+                    </div>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                      style={{ marginLeft: 8, flexShrink: 0, transition: 'transform 200ms', transform: step === i ? 'rotate(180deg)' : 'none', color: 'var(--color-text-muted)' }}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  {step === i && (
+                    <div className="step-wizard__content">
+                      {renderStepContent(i)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="vm-summary">
+          <div className="vm-summary__head">
+            <div className="vm-summary__head-icon"><NetworkSvg /></div>
+            <div>
+              <h3 className="vm-summary__title">Allocation Summary</h3>
+              <p className="vm-summary__subtitle">Review before allocating</p>
+            </div>
+          </div>
+          <div className="vm-summary__rows">
+            {SUMMARY.map(r => (
+              <div key={r.label} className="vm-summary__row">
+                <span className="vm-summary__row-icon">{r.icon}</span>
+                <span className="vm-summary__key">{r.label}</span>
+                <span className={`vm-summary__val${r.value === '—' ? ' vm-summary__val--empty' : ''}`}>{r.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="vm-summary__footer">
+            <button
+              className={`vm-summary__cta${!isComplete ? ' vm-summary__cta--disabled' : ''}${creating ? ' vm-summary__cta--loading' : ''}`}
+              disabled={!isComplete || creating}
+              onClick={handleAllocate}>
+              {creating ? <><span className="vm-cta-spinner" /> Allocating…</> : 'Allocate'}
+            </button>
+            {!isComplete && <p className="vm-summary__cta-hint">Fill all required fields to enable</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NAT GATEWAY — Detail
+   ═══════════════════════════════════════════════════════════════════════════ */
+function NATDetailPage({ natId, onNavigate }) {
+  const nat = SAMPLE_NATS.find(n => n.id === natId) || SAMPLE_NATS[0];
+  const rules = NAT_POLICY_RULES[nat.id] || [];
+
+  const policyColumns = [
+    { key: 'name',     label: 'Rule Name', render: r => <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 13 }}>{r.name}</div> },
+    { key: 'protocol', label: 'Protocol',  render: r => <span className="sg-proto-badge">{r.protocol}</span> },
+    { key: 'port',     label: 'Port',      render: r => <span className="sg-port-badge">{r.port}</span> },
+    { key: 'source',   label: 'Source',    render: r => <span className="cell-mono">{r.source}</span> },
+    { key: 'action',   label: 'Action',    render: r => <span className={`nat-action-badge nat-action-badge--${r.action.toLowerCase()}`}>{r.action}</span> },
+    { key: 'created',  label: 'Created',   width: '130px', render: r => <span className="cell-muted">{r.created}</span> },
+    { key: 'updated',  label: 'Last Updated', width: '130px', render: r => <span className="cell-muted">{r.updated}</span> },
+    { key: 'actions',  label: '', width: '50px', render: r => (
+      <ActionMenu actions={[
+        { label: 'Edit',   icon: <EditIcon />,  onClick: () => {} },
+        { label: 'separator' },
+        { label: 'Delete', icon: <TrashIcon />, danger: true, confirm: `Delete policy rule "${r.name}"?`, onClick: () => {} },
+      ]} />
+    )},
+  ];
+
+  return (
+    <div>
+      <Breadcrumb onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[{ label: 'Security' }, { label: 'NAT Gateway', path: 'nat-gateway' }, { label: nat.name }]} />
+
+      <div className="vm-dh">
+        <div className="vm-dh__left">
+          <div className="vm-dh__icon" style={{ width: 52, height: 52, background: '#ECFDF5', color: '#10B981' }}>
+            <NetworkSvg />
+          </div>
+          <div className="vm-dh__info">
+            <h1 className="vm-dh__name">{nat.name}</h1>
+            <div className="vm-dh__meta">
+              <StatusBadge status={nat.status} />
+              <span className="vm-dh__meta-sep">·</span>
+              <span className="vm-dh__meta-item">Target: <span className="cell-mono" style={{ fontSize: 12 }}>{nat.targetIp}</span></span>
+              <span className="vm-dh__meta-sep">·</span>
+              <span className="vm-dh__meta-item">Public IP: <span className="cell-mono" style={{ fontSize: 12 }}>{nat.publicIp}</span></span>
+              <button title="Copy public IP" className="nat-copy-btn" style={{ marginLeft: 2 }} onClick={() => navigator.clipboard?.writeText(nat.publicIp)}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="vm-dh__actions">
+          <ActionMenu actions={[
+            { label: 'Add Policy Rule', icon: <PlusIcon />, onClick: () => onNavigate('add-policy-rule', nat.id) },
+            { label: 'separator' },
+            { label: 'Release IP', icon: <TrashIcon />, danger: true, confirm: `Release public IP "${nat.name}"?`, onClick: () => onNavigate('nat-gateway') },
+          ]} />
+        </div>
+      </div>
+
+      <div className="vm-dtabs">
+        <button className="vm-dtab vm-dtab--active">
+          Policy Rules <span className="sg-tab-count">{rules.length}</span>
+        </button>
+      </div>
+
+      <div className="vm-dtab-body">
+        <div className="vm-dtsec">
+          <InfoNotice>Please note that you can add up to 10 policy rules.</InfoNotice>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '12px 0' }}>
+            <Button variant="primary" size="sm" icon={<PlusIcon />} onClick={() => onNavigate('add-policy-rule', nat.id)}>
+              Create Policy Rule
+            </Button>
+          </div>
+          <DataTable columns={policyColumns} rows={rules} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NAT GATEWAY — Add Policy Rule
+   ═══════════════════════════════════════════════════════════════════════════ */
+function AddPolicyRulePage({ natId, onNavigate }) {
+  const nat = SAMPLE_NATS.find(n => n.id === natId) || SAMPLE_NATS[0];
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState({ ruleName: '', source: '', protocol: '', port: '', action: '' });
+  const [toast, setToast] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+
+  const STEP_DEFS = [
+    { title: 'Rule Info',        sub: 'Name the rule and define the traffic source',              optional: false },
+    { title: 'Traffic Control',  sub: 'Set the protocol, port, and action for this rule',         optional: false },
+  ];
+
+  const isComplete = form.ruleName.trim() && form.source.trim() && form.protocol && form.port && form.action;
+
+  const handleCreate = () => {
+    if (!isComplete || creating) return;
+    setCreating(true);
+    setTimeout(() => {
+      setCreating(false);
+      setToast('Your policy rule has been created.');
+      setTimeout(() => { setToast(null); onNavigate('nat-detail', nat.id); }, 2500);
+    }, 1000);
+  };
+
+  const RuleIconSm  = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>;
+  const SrcIconSm   = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>;
+  const ProtoIconSm = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>;
+  const PortIconSm  = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>;
+  const ActIconSm   = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/></svg>;
+
+  const SUMMARY = [
+    { label: 'Rule Name', value: form.ruleName || '—', icon: <RuleIconSm /> },
+    { label: 'Source',    value: form.source   || '—', icon: <SrcIconSm /> },
+    { label: 'Protocol',  value: form.protocol || '—', icon: <ProtoIconSm /> },
+    { label: 'Port',      value: form.port     || '—', icon: <PortIconSm /> },
+    { label: 'Action',    value: form.action   || '—', icon: <ActIconSm /> },
+  ];
+
+  const renderStepContent = i => {
+    if (i === 0) return (
+      <div className="vm-step-body">
+        <div className="vm-form-grid">
+          <div className="vm-field">
+            <label className="vm-label">Rule Name <span className="vm-req">*</span></label>
+            <input className="vm-input" placeholder="e.g. policy_rule-98" value={form.ruleName} onChange={e => setF('ruleName', e.target.value)} />
+          </div>
+          <div className="vm-field">
+            <label className="vm-label">Source <span className="vm-req">*</span></label>
+            <input className="vm-input" placeholder="e.g. 10.0.0.0/24" value={form.source} onChange={e => setF('source', e.target.value)} />
+            <span className="vm-field-hint">Enter a valid CIDR notation, e.g. 10.0.0.0/24.</span>
+          </div>
+        </div>
+      </div>
+    );
+    if (i === 1) return (
+      <div className="vm-step-body">
+        <div className="vm-form-grid">
+          <div className="vm-field">
+            <label className="vm-label">Protocol <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.protocol} onChange={e => setF('protocol', e.target.value)}>
+              <option value="">Select protocol</option>
+              {['TCP', 'UDP'].map(p => <option key={p}>{p}</option>)}
+            </select>
+          </div>
+          <div className="vm-field">
+            <label className="vm-label">Port <span className="vm-req">*</span></label>
+            <input className="vm-input" type="number" placeholder="e.g. 80" min="1" max="65535"
+              value={form.port} onChange={e => setF('port', e.target.value)} />
+          </div>
+          <div className="vm-field">
+            <label className="vm-label">Action <span className="vm-req">*</span></label>
+            <select className="vm-select" value={form.action} onChange={e => setF('action', e.target.value)}>
+              <option value="">Select action</option>
+              {['Allow', 'Deny'].map(a => <option key={a}>{a}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+    );
+    return null;
+  };
+
+  return (
+    <div>
+      {toast && <PortalToast message={toast} onDismiss={() => setToast(null)} />}
+      <Breadcrumb
+        onNavigate={p => onNavigate(p === '/' ? 'dashboard' : p)}
+        items={[
+          { label: 'Security' },
+          { label: 'NAT Gateway', path: 'nat-gateway' },
+          { label: nat.name, onClickOverride: () => onNavigate('nat-detail', nat.id) },
+          { label: 'Add Policy Rule' },
+        ]}
+      />
+      <PageHeader icon={<NetworkSvg />} title="Add Policy Rule"
+        subtitle={`Define traffic policy for ${nat.name}`}
+        showBack onBack={() => onNavigate('nat-detail', nat.id)} />
+
+      <div className="create-layout">
+        <div className="create-main">
+          <div className="step-wizard">
+            {STEP_DEFS.map((s, i) => {
+              const status = i === step ? 'active' : i < step ? 'completed' : 'pending';
+              return (
+                <div key={i} className={`step-wizard__card step-wizard__card--${status}`}>
+                  <button className="step-wizard__header" onClick={() => setStep(p => p === i ? -1 : i)}>
+                    <div className="step-wizard__indicator">{status === 'completed' ? '✓' : i + 1}</div>
+                    <div className="step-wizard__meta">
+                      <span className="step-wizard__title">{s.title}</span>
+                      <span className="step-wizard__subtitle">{s.sub}</span>
+                    </div>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                      style={{ marginLeft: 8, flexShrink: 0, transition: 'transform 200ms', transform: step === i ? 'rotate(180deg)' : 'none', color: 'var(--color-text-muted)' }}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  {step === i && (
+                    <div className="step-wizard__content">
+                      {renderStepContent(i)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="vm-summary">
+          <div className="vm-summary__head">
+            <div className="vm-summary__head-icon"><NetworkSvg /></div>
+            <div>
+              <h3 className="vm-summary__title">Policy Rule Summary</h3>
+              <p className="vm-summary__subtitle">Review before adding</p>
+            </div>
+          </div>
+          <div className="vm-summary__rows">
+            {SUMMARY.map(r => (
+              <div key={r.label} className="vm-summary__row">
+                <span className="vm-summary__row-icon">{r.icon}</span>
+                <span className="vm-summary__key">{r.label}</span>
+                <span className={`vm-summary__val${r.value === '—' ? ' vm-summary__val--empty' : ''}`}>{r.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="vm-summary__footer">
+            <button
+              className={`vm-summary__cta${!isComplete ? ' vm-summary__cta--disabled' : ''}${creating ? ' vm-summary__cta--loading' : ''}`}
+              disabled={!isComplete || creating}
+              onClick={handleCreate}>
+              {creating ? <><span className="vm-cta-spinner" /> Adding…</> : 'Add Policy Rule'}
+            </button>
+            {!isComplete && <p className="vm-summary__cta-hint">Fill all required fields to enable</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ADMIN DASHBOARDS
+// ══════════════════════════════════════════════════════════════════════════════
+
+/* ── Reusable SVG Donut Chart ──────────────────────────────────────────────── */
+function DonutChart({ segments, size = 140, strokeWidth = 20, label, sublabel }) {
+  const r = (size - strokeWidth) / 2;
+  const cx = size / 2;
+  const cy = size / 2;
+  const circumference = 2 * Math.PI * r;
+  const total = segments.reduce((s, seg) => s + seg.value, 0) || 1;
+  let accum = 0;
+  return (
+    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="#E5E7EB" strokeWidth={strokeWidth} />
+        {segments.map((seg, i) => {
+          const arc = (seg.value / total) * circumference;
+          const dashOffset = circumference - (accum / total) * circumference;
+          accum += seg.value;
+          return (
+            <circle key={i} cx={cx} cy={cy} r={r} fill="none"
+              stroke={seg.color} strokeWidth={strokeWidth}
+              strokeDasharray={`${arc} ${circumference - arc}`}
+              strokeDashoffset={dashOffset}
+              strokeLinecap="butt"
+            />
+          );
+        })}
+      </svg>
+      {(label || sublabel) && (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, pointerEvents: 'none' }}>
+          {label    && <span style={{ fontSize: 15, fontWeight: 800, color: '#1A2B3C', lineHeight: 1 }}>{label}</span>}
+          {sublabel && <span style={{ fontSize: 10, fontWeight: 600, color: '#8FA3B1', lineHeight: 1.2, textAlign: 'center' }}>{sublabel}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Legend list (shared by both screens) ──────────────────────────────────── */
+function DonutLegend({ segments, cols = 1 }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: '6px 20px' }}>
+      {segments.map((seg, i) => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <span style={{ width: 9, height: 9, borderRadius: 2, background: seg.color, flexShrink: 0 }} />
+          <span style={{ flex: 1, fontSize: 11.5, color: '#4B6278', fontWeight: 500, whiteSpace: 'nowrap' }}>{seg.label}</span>
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#1A2B3C', marginLeft: 4 }}>{seg.value.toLocaleString()}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── Shared page header (title block + download/refresh) ───────────────────── */
+function AdminPageHeader({ eyebrow, title, sub1, sub2, onRefresh, refreshing }) {
+  return (
+    <div className="adm-page-header">
+      <div className="adm-page-header__left">
+        <span className="section-eyebrow">{eyebrow}</span>
+        <h2 className="adm-page-header__title">{title}</h2>
+        {sub1 && <p className="adm-page-header__sub">{sub1}</p>}
+        {sub2 && <p className="adm-page-header__sub">{sub2}</p>}
+      </div>
+      <div className="adm-page-header__actions">
+        <button className="adm-btn-download">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <button className={`adm-btn-refresh${refreshing ? ' adm-btn-refresh--spin' : ''}`} onClick={onRefresh} title="Refresh">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   SCREEN 1 — Performance Overview
+   ════════════════════════════════════════════════════════════ */
+function AdminPerformancePage() {
+  const [showAZ,     setShowAZ]     = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = () => { setRefreshing(true); setTimeout(() => setRefreshing(false), 1000); };
+
+  const METRICS = [
+    { label: 'ORGANISATIONS', value: '150',    accent: '#009B88', bg: '#ECFDF5', icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> },
+    { label: 'PROJECTS',      value: '1,500',  accent: '#3B82F6', bg: '#EFF6FF', icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> },
+    { label: 'USERS',         value: '15,000', accent: '#8B5CF6', bg: '#F5F3FF', icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg> },
+    { label: 'RESOURCES',     value: '20,000', accent: '#F59E0B', bg: '#FFFBEB', icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg> },
+  ];
+
+  const COMPUTE_SEGS    = [{ label: 'Virtual Machines', value: 8500, color: '#3B82F6' }, { label: 'Kubernetes', value: 3200, color: '#8B5CF6' }];
+  const STORAGE_SEGS    = [{ label: 'Volumes', value: 5400, color: '#F59E0B' }, { label: 'File Storage', value: 2100, color: '#06B6D4' }, { label: 'Object Storage', value: 3800, color: '#10B981' }];
+  const NETWORKING_SEGS = [{ label: 'VPCs', value: 1200, color: '#10B981' }, { label: 'Load Balancers', value: 800, color: '#EC4899' }];
+
+  const AZ = {
+    compute: {
+      'AZ-1': [{ label: 'Virtual Machines', value: 3000, color: '#3B82F6' }, { label: 'Kubernetes', value: 1200, color: '#8B5CF6' }],
+      'AZ-2': [{ label: 'Virtual Machines', value: 3500, color: '#3B82F6' }, { label: 'Kubernetes', value: 1400, color: '#8B5CF6' }],
+      'AZ-3': [{ label: 'Virtual Machines', value: 2000, color: '#3B82F6' }, { label: 'Kubernetes', value: 600,  color: '#8B5CF6' }],
+    },
+    storage: {
+      'AZ-1': [{ label: 'Volumes', value: 1800, color: '#F59E0B' }, { label: 'File Storage', value: 700, color: '#06B6D4' }, { label: 'Object Storage', value: 1300, color: '#10B981' }],
+      'AZ-2': [{ label: 'Volumes', value: 2200, color: '#F59E0B' }, { label: 'File Storage', value: 900, color: '#06B6D4' }, { label: 'Object Storage', value: 1500, color: '#10B981' }],
+      'AZ-3': [{ label: 'Volumes', value: 1400, color: '#F59E0B' }, { label: 'File Storage', value: 500, color: '#06B6D4' }, { label: 'Object Storage', value: 1000, color: '#10B981' }],
+    },
+    networking: {
+      'AZ-1': [{ label: 'VPCs', value: 420, color: '#10B981' }, { label: 'Load Balancers', value: 280, color: '#EC4899' }],
+      'AZ-2': [{ label: 'VPCs', value: 500, color: '#10B981' }, { label: 'Load Balancers', value: 320, color: '#EC4899' }],
+      'AZ-3': [{ label: 'VPCs', value: 280, color: '#10B981' }, { label: 'Load Balancers', value: 200, color: '#EC4899' }],
+    },
+  };
+
+  const RESOURCES = [
+    { key: 'compute',    label: 'COMPUTE',    segs: COMPUTE_SEGS,    bg: '#EFF6FF', color: '#3B82F6', icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg> },
+    { key: 'storage',    label: 'STORAGE',    segs: STORAGE_SEGS,    bg: '#FFFBEB', color: '#F59E0B', icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg> },
+    { key: 'networking', label: 'NETWORKING', segs: NETWORKING_SEGS, bg: '#ECFDF5', color: '#10B981', icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v4M5 17l7-6 7 6"/></svg> },
+  ];
+
+  return (
+    <div>
+      <AdminPageHeader
+        eyebrow="Admin Analytics"
+        title="Your Performance at a Glance"
+        sub1="A consolidated view of platform-wide activity across all organisations and tenants."
+        sub2="Data refreshes every 15 minutes. Last updated: today at 09:45."
+        onRefresh={handleRefresh}
+        refreshing={refreshing}
+      />
+
+      {/* ── Metric Cards ── */}
+      <div className="adm-metric-row">
+        {METRICS.map(m => (
+          <div key={m.label} className="adm-metric-card" style={{ '--adm-accent': m.accent, '--adm-accent-bg': m.bg }}>
+            <div className="adm-metric-card__top">
+              <span className="adm-metric-card__icon" style={{ background: m.bg, color: m.accent }}>{m.icon}</span>
+              <span className="adm-metric-card__badge" style={{ background: m.bg, color: m.accent }}>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+                Live
+              </span>
+            </div>
+            <span className="adm-metric-card__value">{m.value}</span>
+            <span className="adm-metric-card__label">{m.label}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Resources Section ── */}
+      <div className="adm-section-header">
+        <div>
+          <h3 className="adm-section-title">Resources</h3>
+          <p className="adm-section-sub">Platform-wide resource distribution across compute, storage, and networking.</p>
+        </div>
+        <label className="adm-toggle-wrap">
+          <span className="adm-toggle-label">Show AZ breakdown</span>
+          <button
+            className={`adm-toggle${showAZ ? ' adm-toggle--on' : ''}`}
+            onClick={() => setShowAZ(v => !v)}
+            role="switch"
+            aria-checked={showAZ}
+          >
+            <span className="adm-toggle__knob" />
+          </button>
+        </label>
+      </div>
+
+      <div className="adm-resource-row">
+        {RESOURCES.map(res => (
+          <div key={res.key} className="adm-resource-card">
+            <div className="adm-resource-card__head" style={{ background: res.bg, borderBottomColor: res.color + '30' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="adm-resource-card__head-icon" style={{ background: res.color + '22', color: res.color }}>{res.icon}</span>
+                <span className="adm-resource-card__head-label" style={{ color: res.color }}>{res.label}</span>
+              </div>
+              <span className="adm-resource-card__total" style={{ color: res.color }}>
+                {res.segs.reduce((s, x) => s + x.value, 0).toLocaleString()} total
+              </span>
+            </div>
+
+            {!showAZ ? (
+              <div className="adm-resource-card__body">
+                <DonutChart segments={res.segs} size={140} strokeWidth={22}
+                  label={res.segs.reduce((s, x) => s + x.value, 0).toLocaleString()}
+                  sublabel="Total" />
+                <DonutLegend segments={res.segs} />
+              </div>
+            ) : (
+              <div className="adm-resource-card__az-list">
+                {['AZ-1', 'AZ-2', 'AZ-3'].map(az => (
+                  <div key={az} className="adm-az-block">
+                    <span className="adm-az-block__label" style={{ color: res.color, background: res.bg }}>{az}</span>
+                    <div className="adm-resource-card__body">
+                      <DonutChart segments={AZ[res.key][az]} size={110} strokeWidth={18}
+                        label={AZ[res.key][az].reduce((s, x) => s + x.value, 0).toLocaleString()}
+                        sublabel="Total" />
+                      <DonutLegend segments={AZ[res.key][az]} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   SCREEN 2 — Provider Ecosystem & Hypervisors
+   ════════════════════════════════════════════════════════════ */
+function ProviderEcosystemPage() {
+  const [az,         setAz]         = useState('az-1');
+  const [azOpen,     setAzOpen]     = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = () => { setRefreshing(true); setTimeout(() => setRefreshing(false), 1000); };
+
+  const PROVIDER_SEGS = [
+    { label: 'Cloudlets',          value: 1200, color: '#3B82F6' },
+    { label: 'Provider Clusters',  value: 850,  color: '#8B5CF6' },
+    { label: 'Storage Providers',  value: 620,  color: '#F59E0B' },
+    { label: 'ITSM Providers',     value: 310,  color: '#10B981' },
+    { label: 'Backup Providers',   value: 180,  color: '#EC4899' },
+    { label: 'CMDB Providers',     value: 140,  color: '#06B6D4' },
+  ];
+  const PROVIDER_TOTAL = PROVIDER_SEGS.reduce((s, x) => s + x.value, 0);
+
+  const PROVIDER_ICONS = [
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>,
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>,
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>,
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>,
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>,
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>,
+  ];
+
+  const AZ_DATA = {
+    'az-1': { total: 45, cloudlets: [
+      { id: 1, name: 'Cloudlet 1', hv: 8,  vcpuUsed: 191, vcpuTotal: 112, pct: 72 },
+      { id: 2, name: 'Cloudlet 2', hv: 6,  vcpuUsed: 145, vcpuTotal: 96,  pct: 58 },
+      { id: 3, name: 'Cloudlet 3', hv: 7,  vcpuUsed: 210, vcpuTotal: 128, pct: 82 },
+      { id: 4, name: 'Cloudlet 4', hv: 5,  vcpuUsed: 88,  vcpuTotal: 80,  pct: 35 },
+      { id: 5, name: 'Cloudlet 5', hv: 8,  vcpuUsed: 176, vcpuTotal: 112, pct: 67 },
+      { id: 6, name: 'Cloudlet 6', hv: 4,  vcpuUsed: 62,  vcpuTotal: 64,  pct: 28 },
+      { id: 7, name: 'Cloudlet 7', hv: 4,  vcpuUsed: 120, vcpuTotal: 64,  pct: 90 },
+      { id: 8, name: 'Cloudlet 8', hv: 3,  vcpuUsed: 55,  vcpuTotal: 48,  pct: 46 },
+    ]},
+    'az-2': { total: 38, cloudlets: [
+      { id: 1, name: 'Cloudlet 1', hv: 7,  vcpuUsed: 160, vcpuTotal: 112, pct: 65 },
+      { id: 2, name: 'Cloudlet 2', hv: 5,  vcpuUsed: 110, vcpuTotal: 80,  pct: 48 },
+      { id: 3, name: 'Cloudlet 3', hv: 6,  vcpuUsed: 190, vcpuTotal: 96,  pct: 79 },
+      { id: 4, name: 'Cloudlet 4', hv: 4,  vcpuUsed: 72,  vcpuTotal: 64,  pct: 32 },
+      { id: 5, name: 'Cloudlet 5', hv: 6,  vcpuUsed: 148, vcpuTotal: 96,  pct: 62 },
+      { id: 6, name: 'Cloudlet 6', hv: 4,  vcpuUsed: 58,  vcpuTotal: 64,  pct: 25 },
+      { id: 7, name: 'Cloudlet 7', hv: 3,  vcpuUsed: 98,  vcpuTotal: 48,  pct: 88 },
+      { id: 8, name: 'Cloudlet 8', hv: 3,  vcpuUsed: 45,  vcpuTotal: 48,  pct: 40 },
+    ]},
+    'az-3': { total: 27, cloudlets: [
+      { id: 1, name: 'Cloudlet 1', hv: 5,  vcpuUsed: 120, vcpuTotal: 80,  pct: 55 },
+      { id: 2, name: 'Cloudlet 2', hv: 4,  vcpuUsed: 95,  vcpuTotal: 64,  pct: 52 },
+      { id: 3, name: 'Cloudlet 3', hv: 4,  vcpuUsed: 140, vcpuTotal: 64,  pct: 77 },
+      { id: 4, name: 'Cloudlet 4', hv: 3,  vcpuUsed: 55,  vcpuTotal: 48,  pct: 31 },
+      { id: 5, name: 'Cloudlet 5', hv: 4,  vcpuUsed: 112, vcpuTotal: 64,  pct: 60 },
+      { id: 6, name: 'Cloudlet 6', hv: 3,  vcpuUsed: 40,  vcpuTotal: 48,  pct: 22 },
+      { id: 7, name: 'Cloudlet 7', hv: 2,  vcpuUsed: 78,  vcpuTotal: 32,  pct: 85 },
+      { id: 8, name: 'Cloudlet 8', hv: 2,  vcpuUsed: 35,  vcpuTotal: 32,  pct: 42 },
+    ]},
+  };
+
+  const currentAZ  = AZ_DATA[az];
+  const AZ_OPTIONS = ['az-1', 'az-2', 'az-3'];
+
+  /* Cloudlet donut segments (right panel) */
+  const CLOUDLET_COLORS = ['#3B82F6','#8B5CF6','#F59E0B','#10B981','#EC4899','#06B6D4','#EF4444','#F97316'];
+  const cloudletSegs = currentAZ.cloudlets.map((c, i) => ({ label: c.name, value: c.hv, color: CLOUDLET_COLORS[i] }));
+
+  return (
+    <div>
+      <AdminPageHeader
+        eyebrow="Admin Analytics"
+        title="Your Provider Ecosystem"
+        sub1="An overview of all connected infrastructure providers, hypervisors, and cloudlets across your platform."
+        sub2="Includes direct integrations, external clusters, and managed service endpoints."
+        onRefresh={handleRefresh}
+        refreshing={refreshing}
+      />
+
+      {/* ── Providers Card ── */}
+      <div className="adm-card adm-providers-card">
+        <div className="adm-providers-card__left">
+          <DonutChart segments={PROVIDER_SEGS} size={180} strokeWidth={26}
+            label="110"
+            sublabel="Total Providers" />
+          <DonutLegend segments={PROVIDER_SEGS} cols={2} />
+        </div>
+        <div className="adm-providers-card__divider" />
+        <div className="adm-providers-card__right">
+          <div className="adm-providers-summary__head">
+            <span className="adm-providers-summary__title">Provider Summary</span>
+            <span className="adm-providers-summary__total">Total Providers: <strong>110</strong></span>
+          </div>
+          <div className="adm-providers-grid">
+            {PROVIDER_SEGS.map((seg, i) => (
+              <div key={i} className={`adm-providers-item${i % 2 === 1 ? ' adm-providers-item--right' : ''}`}>
+                <span className="adm-providers-item__icon" style={{ color: seg.color, background: seg.color + '18' }}>{PROVIDER_ICONS[i]}</span>
+                <span className="adm-providers-item__label">{seg.label}</span>
+                <span className="adm-providers-item__count">{seg.value.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Hypervisors Section ── */}
+      <div className="adm-section-header" style={{ marginTop: 28 }}>
+        <div>
+          <h3 className="adm-section-title">Hypervisors Overview</h3>
+          <p className="adm-section-sub">Cloudlet-wise hypervisor counts, vCPU utilisation, and availability zone distribution.</p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: '#1A2B3C' }}>Total Hypervisors: <span style={{ color: '#009B88' }}>110</span></span>
+          {/* AZ dropdown */}
+          <div style={{ position: 'relative' }}>
+            <button className="adm-az-dropdown" onClick={() => setAzOpen(v => !v)}>
+              Availability Zone: <strong>{az.toUpperCase()}</strong>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            {azOpen && (
+              <>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 299 }} onClick={() => setAzOpen(false)} />
+                <div className="adm-az-dropdown__menu">
+                  {AZ_OPTIONS.map(opt => (
+                    <button key={opt} className={`adm-az-dropdown__item${az === opt ? ' adm-az-dropdown__item--active' : ''}`}
+                      onClick={() => { setAz(opt); setAzOpen(false); }}>
+                      {opt.toUpperCase()}
+                      {az === opt && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── AZ sub-header ── */}
+      <div className="adm-az-subheader">
+        <span className="adm-az-subheader__label">Cloudlet-wise Breakdown</span>
+        <span className="adm-az-subheader__total">
+          Total Hypervisors in <strong>{az.toUpperCase()}</strong>:&nbsp;
+          <span className="adm-az-subheader__num">{currentAZ.total}</span>
+        </span>
+      </div>
+
+      {/* ── Cloudlet grid + donut ── */}
+      <div className="adm-hv-layout">
+        <div className="adm-cloudlet-grid">
+          {currentAZ.cloudlets.map((cl, i) => {
+            const level    = cl.pct >= 80 ? 'high' : cl.pct >= 55 ? 'mid' : 'low';
+            const barColor = level === 'high' ? '#EF4444' : level === 'mid' ? '#F59E0B' : '#10B981';
+            const barBg    = level === 'high' ? '#FEE2E2' : level === 'mid' ? '#FEF3C7' : '#D1FAE5';
+            const clColor  = CLOUDLET_COLORS[i];
+            return (
+              <div key={cl.id} className="adm-cloudlet-card" style={{ borderLeftColor: clColor }}>
+                <div className="adm-cloudlet-card__head">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="adm-cloudlet-card__cloud-icon" style={{ color: clColor, background: clColor + '1A' }}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                    </span>
+                    <span className="adm-cloudlet-card__name">{cl.name}</span>
+                  </div>
+                  <button className="adm-cloudlet-card__link-btn" title="View details">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                  </button>
+                </div>
+                <div className="adm-cloudlet-card__stats">
+                  <div className="adm-cloudlet-card__stat-pill">
+                    <span className="adm-cloudlet-card__stat-label">Hypervisors</span>
+                    <span className="adm-cloudlet-card__stat-num" style={{ color: clColor }}>{cl.hv}</span>
+                  </div>
+                  <div className="adm-cloudlet-card__stat-pill adm-cloudlet-card__stat-pill--usage">
+                    <span className="adm-cloudlet-card__stat-label">vCPU {cl.vcpuUsed}/{cl.vcpuTotal}</span>
+                    <span className="adm-cloudlet-card__pct" style={{ color: barColor, background: barBg }}>{cl.pct}%</span>
+                  </div>
+                </div>
+                <div className="adm-cloudlet-bar-track" style={{ background: barBg }}>
+                  <div className="adm-cloudlet-bar-fill" style={{ width: `${cl.pct}%`, background: barColor }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right: AZ Distribution donut */}
+        <div className="adm-card adm-az-donut-card">
+          <div className="adm-az-donut-card__head">
+            <h4 className="adm-az-donut-card__title">{az.toUpperCase()} Distribution</h4>
+            <span className="adm-az-donut-card__sub">{currentAZ.total} hypervisors</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '18px 0 16px' }}>
+            <DonutChart segments={cloudletSegs} size={175} strokeWidth={24}
+              label={currentAZ.total.toString()}
+              sublabel="Total HVs" />
+          </div>
+          <DonutLegend segments={cloudletSegs} cols={2} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   ADMIN DASHBOARDS — Tab wrapper
+   ════════════════════════════════════════════════════════════ */
+function AdminDashboardsPage({ onNavigate }) {
+  const [tab, setTab] = useState('performance');
+
+  return (
+    <div>
+      {/* Breadcrumb */}
+      <div className="portal-breadcrumb">
+        <span className="portal-breadcrumb__item portal-breadcrumb__item--current">Admin Dashboards</span>
+      </div>
+
+      {/* Tab bar */}
+      <div className="adm-tab-bar">
+        <button className={`adm-tab${tab === 'performance' ? ' adm-tab--active' : ''}`} onClick={() => setTab('performance')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          Performance Overview
+        </button>
+        <button className={`adm-tab${tab === 'providers' ? ' adm-tab--active' : ''}`} onClick={() => setTab('providers')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+          Provider Ecosystem
+        </button>
+      </div>
+
+      {/* Tab content */}
+      <div className="adm-tab-content">
+        {tab === 'performance' ? <AdminPerformancePage /> : <ProviderEcosystemPage />}
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════════
+// SUPPORT CENTRE
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ─── Shared priority / status helpers ────────────────────────────────────────
+const PRIORITY_STYLE = {
+  critical: { bg: '#FEE2E2', color: '#DC2626' },
+  high:     { bg: '#FEF3C7', color: '#D97706' },
+  medium:   { bg: '#DBEAFE', color: '#2563EB' },
+  low:      { bg: '#F1F5F9', color: '#64748B' },
+};
+function TicketPriorityBadge({ priority }) {
+  const s = PRIORITY_STYLE[priority] || PRIORITY_STYLE.low;
+  return (
+    <span className="supp-priority-badge" style={{ background: s.bg, color: s.color }}>
+      {priority}
+    </span>
+  );
+}
+function TicketStatusBadge({ status }) {
+  return <span className={`supp-status-badge supp-status-badge--${status}`}>{status}</span>;
+}
+
+// ─── Support Overview Page ────────────────────────────────────────────────────
+function SupportOverviewPage({ onNavigate }) {
+  const STATS = [
+    { val: '14', label: 'Open Tickets',      accent: '#6366F1', bg: '#EEF2FF', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg> },
+    { val: '3',     label: 'Critical',         accent: '#EF4444', bg: '#FEF2F2', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> },
+    { val: '98.2%', label: 'SLA Compliance',   accent: '#10B981', bg: '#ECFDF5', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg> },
+    { val: '2h 14m',label: 'Avg. First Reply', accent: '#F59E0B', bg: '#FFFBEB', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> },
+  ];
+
+  const recent = SAMPLE_TICKETS.filter(t => t.status !== 'done').slice(0, 5);
+
+  return (
+    <div>
+      {/* Page header */}
+      <div className="supp-page-hdr">
+        <div>
+          <h1 className="supp-page-hdr__title">Support Centre</h1>
+          <p className="supp-page-hdr__sub">View and manage your support requests</p>
+        </div>
+        <button className="supp-raise-cta" onClick={() => onNavigate('raise-ticket')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Raise a Ticket
+        </button>
+      </div>
+
+      {/* Metric cards — same pattern as VM/VPC listing pages */}
+      <div className="vm-metric-row">
+        {STATS.map(m => (
+          <div key={m.label} className="vm-metric-card" style={{ borderTopColor: m.accent }}>
+            <div className="vm-metric-card__icon" style={{ background: m.bg, color: m.accent }}>{m.icon}</div>
+            <div className="vm-metric-card__body">
+              <div className="vm-metric-card__val" style={{ color: m.accent }}>{m.val}</div>
+              <div className="vm-metric-card__label">{m.label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Recent open tickets */}
+      <div className="supp-recent-section">
+        <div className="supp-recent-hdr">
+          <div>
+            <h2 className="supp-recent-hdr__title">Ticket Overview</h2>
+            <p className="supp-recent-hdr__sub">{recent.length} active tickets requiring attention</p>
+          </div>
+          <button className="supp-recent-hdr__link" onClick={() => onNavigate('support-tickets')}>
+            View All Tickets →
+          </button>
+        </div>
+        <div className="supp-ticket-list">
+          {recent.map(t => {
+            const pStyle = PRIORITY_STYLE[t.priority] || PRIORITY_STYLE.low;
+            return (
+              <div key={t.id} className="supp-ticket-row">
+                {/* Priority accent bar */}
+                <div className="supp-ticket-row__accent" style={{ background: pStyle.color }} />
+                {/* Main info */}
+                <div className="supp-ticket-row__left">
+                  <div className="supp-ticket-row__topline">
+                    <span className="supp-ticket-row__id">{t.id}</span>
+                    <TicketStatusBadge status={t.status} />
+                    <span className="supp-ticket-row__cat-tag">{t.category}</span>
+                  </div>
+                  <span className="supp-ticket-row__subject">{t.subject}</span>
+                  <span className="supp-ticket-row__meta">{t.subCategory}{t.resource && t.resource !== '—' ? ` · ${t.resource}` : ''}</span>
+                </div>
+                {/* Right: priority + time */}
+                <div className="supp-ticket-row__right">
+                  <TicketPriorityBadge priority={t.priority} />
+                  <span className="supp-ticket-row__time">{t.updatedAt}</span>
+                </div>
+                {/* Chevron */}
+                <svg className="supp-ticket-row__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Support Tickets List Page ────────────────────────────────────────────────
+function SupportTicketsPage({ onNavigate }) {
+  const [search, setSearch] = useState('');
+  const filtered = SAMPLE_TICKETS.filter(t =>
+    t.subject.toLowerCase().includes(search.toLowerCase()) ||
+    t.id.toLowerCase().includes(search.toLowerCase()) ||
+    t.category.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const columns = [
+    {
+      key: 'id', label: 'Ticket ID', width: '110px',
+      render: t => <span className="cell-mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-link)' }}>{t.id}</span>,
+    },
+    { key: 'category',    label: 'Category',     width: '130px', render: t => <span>{t.category}</span> },
+    { key: 'subCategory', label: 'Sub Category', width: '150px', render: t => <span className="cell-muted" style={{ fontSize: 12 }}>{t.subCategory}</span> },
+    { key: 'resource',    label: 'Resource',     width: '140px', render: t => <span className="cell-mono" style={{ fontSize: 12 }}>{t.resource}</span> },
+    { key: 'subject',     label: 'Subject',      render: t => <span style={{ fontWeight: 500 }}>{t.subject}</span> },
+    {
+      key: 'status', label: 'Status', width: '100px',
+      render: t => <TicketStatusBadge status={t.status} />,
+    },
+    { key: 'createdAt',  label: 'Created At',    width: '130px', render: t => <span className="cell-muted" style={{ fontSize: 12 }}>{t.createdAt}</span> },
+    { key: 'updatedAt',  label: 'Last Updated',  width: '130px', render: t => <span className="cell-muted" style={{ fontSize: 12 }}>{t.updatedAt}</span> },
+    {
+      key: 'actions', label: '', width: '50px',
+      render: t => (
+        <ActionMenu actions={[
+          { label: 'View Details', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> },
+          { label: 'separator' },
+          { label: 'Close Ticket', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>, confirm: `Close ticket "${t.id}"?` },
+          { label: 'Delete',       icon: <TrashIcon />, danger: true, confirm: `Delete ticket "${t.id}"? This cannot be undone.` },
+        ]} />
+      ),
+    },
+  ];
+
+  return (
+    <div>
+      <div className="supp-page-hdr">
+        <div>
+          <h1 className="supp-page-hdr__title">Tickets</h1>
+          <p className="supp-page-hdr__sub">{SAMPLE_TICKETS.length} total tickets · {SAMPLE_TICKETS.filter(t => t.status === 'open' || t.status === 'pending').length} open</p>
+        </div>
+        <button className="supp-raise-cta" onClick={() => onNavigate('raise-ticket')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Raise a Ticket
+        </button>
+      </div>
+
+      <div className="listing-header">
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <span className="filter-bar__search-icon"><SearchIcon /></span>
+            <input className="filter-bar__search-input" value={search}
+              onChange={e => setSearch(e.target.value)} placeholder="Search by subject, ID or category…" />
+          </div>
+          <Button variant="ghost" size="sm" icon={<FilterIcon />}>Filter</Button>
+          <span className="filter-bar__count">{filtered.length} of {SAMPLE_TICKETS.length} tickets</span>
+        </div>
+        <ListingToolbar />
+      </div>
+
+      <DataTable columns={columns} rows={filtered}
+        emptyTitle="No tickets found"
+        emptyMessage="Try adjusting your search or raise a new ticket."
+        emptyCta="Raise a Ticket"
+        onEmptyCta={() => onNavigate('raise-ticket')}
+      />
+    </div>
+  );
+}
+
+// ─── Raise a Ticket (2-step form) ─────────────────────────────────────────────
+const TICKET_CATEGORIES = {
+  Compute:    { subCategories: ['Virtual Machines', 'Kubernetes', 'Auto Scaling', 'Snapshots', 'Baremetal'] },
+  Storage:    { subCategories: ['Volumes', 'Object Storage', 'File System', 'Volume Snapshots'] },
+  Networking: { subCategories: ['VPC', 'Security Groups', 'Load Balancer', 'NAT Gateway'] },
+  Security:   { subCategories: ['Security Groups', 'Firewall Rules', 'Identity & Access'] },
+  Billing:    { subCategories: ['Invoice', 'Subscription', 'Refund Request'] },
+  Quota:      { subCategories: ['Compute Quota', 'Storage Quota', 'Network Quota'] },
+  Other:      { subCategories: ['General', 'Documentation', 'Feature Request'] },
+};
+
+function RaiseTicketPage({ onNavigate }) {
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState({
+    subject: '', project: 'uhc-uat', category: '', subCategory: '', resource: '', priority: '',
+    description: '', files: [],
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+
+  const subCats = form.category ? (TICKET_CATEGORIES[form.category]?.subCategories || []) : [];
+  const step1Complete = !!(form.subject && form.category && form.subCategory && form.priority);
+  const step2Complete = form.description.trim().length >= 20;
+  const formComplete  = step1Complete && step2Complete;
+  const PRIORITIES = ['Critical', 'High', 'Medium', 'Low'];
+
+  const handleSubmit = () => {
+    if (!formComplete) return;
+    setSubmitting(true);
+    setTimeout(() => { setSubmitting(false); onNavigate('support-tickets'); }, 1200);
+  };
+
+  const STEP_DEFS = [
+    { title: 'Basic Details',              sub: 'Subject, category, and priority' },
+    { title: 'Description & Attachments',  sub: 'Describe the issue in detail'    },
+  ];
+
+  const SUMMARY = [
+    { label: 'Subject',      value: form.subject     || '—', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/></svg> },
+    { label: 'Project',      value: form.project,            icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> },
+    { label: 'Category',     value: form.category    || '—', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="9" height="9"/><rect x="13" y="3" width="9" height="9"/><rect x="2" y="14" width="9" height="9"/><rect x="13" y="14" width="9" height="9"/></svg> },
+    { label: 'Sub Category', value: form.subCategory || '—', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg> },
+    { label: 'Resource',     value: form.resource    || '—', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg> },
+    { label: 'Priority',     value: form.priority    || '—', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> },
+  ];
+
+  const renderStepContent = (i) => {
+    if (i === 0) return (
+      <div className="vm-step-body">
+        <div className="vm-grid-2">
+          {/* Subject — full width */}
+          <div className="vm-field vm-field--full">
+            <label className="vm-label">Subject <span className="vm-req">*</span></label>
+            <input className="vm-input" placeholder="Briefly describe your issue…"
+              value={form.subject} onChange={e => setF('subject', e.target.value)} />
+          </div>
+          {/* Project — locked */}
+          <div className="vm-field">
+            <label className="vm-label">Project <span className="vm-req">*</span></label>
+            <div className="vm-input" style={{ display:'flex', alignItems:'center', gap:8, background:'var(--color-surface-1)', color:'var(--color-text-secondary)', cursor:'default' }}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              {form.project}
+            </div>
+          </div>
+          {/* Category */}
+          <div className="vm-field">
+            <label className="vm-label">Category <span className="vm-req">*</span></label>
+            <select className="vm-input" style={{ appearance:'auto' }} value={form.category}
+              onChange={e => { setF('category', e.target.value); setF('subCategory', ''); setF('resource', ''); }}>
+              <option value="">Select category</option>
+              {Object.keys(TICKET_CATEGORIES).map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          {/* Sub-Category */}
+          <div className="vm-field">
+            <label className="vm-label">Sub Category <span className="vm-req">*</span></label>
+            <select className="vm-input" style={{ appearance:'auto' }} value={form.subCategory}
+              onChange={e => { setF('subCategory', e.target.value); setF('resource', ''); }}
+              disabled={!form.category}>
+              <option value="">Select sub-category</option>
+              {subCats.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+          {/* Resource */}
+          <div className="vm-field">
+            <label className="vm-label">Resource <span className="vm-opt">(optional)</span></label>
+            <input className="vm-input" placeholder="e.g. web-prod-01"
+              value={form.resource} onChange={e => setF('resource', e.target.value)} />
+          </div>
+          {/* Priority */}
+          <div className="vm-field">
+            <label className="vm-label">Priority <span className="vm-req">*</span></label>
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginTop:2 }}>
+              {PRIORITIES.map(p => (
+                <button key={p}
+                  className={`supp-priority-pill supp-priority-pill--${p.toLowerCase()}${form.priority === p ? ' supp-priority-pill--active' : ''}`}
+                  onClick={() => setF('priority', p)}>
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+    if (i === 1) return (
+      <div className="vm-step-body">
+        <div className="vm-field" style={{ marginBottom:18 }}>
+          <label className="vm-label">Description <span className="vm-req">*</span></label>
+          <p className="vm-hint" style={{ marginBottom:6 }}>Provide steps to reproduce, error messages, and affected resources.</p>
+          <textarea className="vm-textarea" rows={7}
+            placeholder="Describe your issue in detail…"
+            value={form.description} onChange={e => setF('description', e.target.value)} />
+          <span style={{ fontSize:11, color:'var(--color-text-muted)', marginTop:4, display:'block' }}>
+            {form.description.length} chars {form.description.length < 20 ? '(min 20 required)' : '✓'}
+          </span>
+        </div>
+        <div className="vm-field">
+          <label className="vm-label">Attachments <span className="vm-opt">(optional)</span></label>
+          <div className="supp-dropzone">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color:'var(--color-text-muted)' }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <p className="supp-dropzone__text">Drag &amp; drop files here or</p>
+            <button className="supp-dropzone__btn">Browse Files</button>
+            <p className="supp-dropzone__hint">PNG, JPG, PDF, LOG — max 10 MB each</p>
+          </div>
+        </div>
+      </div>
+    );
+    return null;
+  };
+
+  return (
+    <div>
+      <Breadcrumb
+        onNavigate={p => onNavigate(p === '/' ? 'support-overview' : p)}
+        items={[{ label: 'Support Centre', path: 'support-overview' }, { label: 'Raise a Ticket' }]}
+      />
+      <PageHeader
+        icon={<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>}
+        title="Raise a Ticket"
+        subtitle="Describe your issue and our team will respond shortly"
+        showBack
+        onBack={() => onNavigate('support-overview')}
+      />
+
+      <div className="create-layout">
+        {/* Left — step wizard */}
+        <div className="create-main">
+          <div className="step-wizard">
+            {STEP_DEFS.map((s, i) => {
+              const status = i === step ? 'active' : i < step ? 'completed' : 'pending';
+              return (
+                <div key={i} className={`step-wizard__card step-wizard__card--${status}`}>
+                  <button className="step-wizard__header" onClick={() => setStep(i)}>
+                    <div className="step-wizard__indicator">
+                      {status === 'completed' ? '✓' : i + 1}
+                    </div>
+                    <div className="step-wizard__meta">
+                      <span className="step-wizard__title">{s.title}</span>
+                      <span className="step-wizard__subtitle">{s.sub}</span>
+                    </div>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                      style={{ marginLeft:8, flexShrink:0, transition:'transform 200ms', transform: step === i ? 'rotate(180deg)' : 'none', color:'var(--color-text-muted)' }}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  {step === i && (
+                    <div className="step-wizard__content">
+                      {renderStepContent(i)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right — summary panel (same as vm-summary) */}
+        <div className="vm-summary">
+          <div className="vm-summary__head">
+            <div className="vm-summary__head-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              </svg>
+            </div>
+            <div>
+              <h3 className="vm-summary__title">Request Summary</h3>
+              <p className="vm-summary__subtitle">Live preview of your ticket</p>
+            </div>
+          </div>
+          <div className="vm-summary__rows">
+            {SUMMARY.map(r => (
+              <div key={r.label} className="vm-summary__row">
+                <span className="vm-summary__row-icon">{r.icon}</span>
+                <span className="vm-summary__key">{r.label}</span>
+                <span className={`vm-summary__val${r.value === '—' ? ' vm-summary__val--empty' : ''}`}>{r.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="vm-summary__footer">
+            <button
+              className={`vm-summary__cta${!formComplete ? ' vm-summary__cta--disabled' : ''}${submitting ? ' vm-summary__cta--loading' : ''}`}
+              onClick={handleSubmit} disabled={!formComplete || submitting}>
+              {submitting ? <><span className="vm-cta-spinner" /> Submitting…</> : 'Raise Ticket'}
+            </button>
+            {!formComplete && <p className="vm-summary__cta-hint">Fill all required fields to enable</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ROOT COMPONENT
 // ══════════════════════════════════════════════════════════════════════════════
 
 export function ServicePortal() {
-  const [activeId,      setActiveId]      = useState('dashboard');
+  const [activeId,       setActiveId]       = useState('dashboard');
   const [selectedItemId, setSelectedItemId] = useState(null);
-  const [collapsed,     setCollapsed]     = useState(false);
+  const [collapsed,      setCollapsed]      = useState(false);
+  const [adminMode,      setAdminMode]      = useState(false);
+  const [supportMode,    setSupportMode]    = useState(false);
+
+  const SUPPORT_IDS = new Set(['support', 'support-overview', 'support-tickets', 'raise-ticket']);
 
   const handleNavigate = (_path, id) => setActiveId(id);
   const navigate = (id, itemId = null) => {
     setActiveId(id);
     if (itemId !== null) setSelectedItemId(itemId);
+    // Auto-enter / exit support mode based on destination
+    if (SUPPORT_IDS.has(id)) setSupportMode(true);
   };
 
   const renderPage = () => {
     switch (activeId) {
+      // ── Support Centre ─────────────────────────────────────────
+      case 'support':
+      case 'support-overview': return <SupportOverviewPage onNavigate={navigate} />;
+      case 'support-tickets':  return <SupportTicketsPage  onNavigate={navigate} />;
+      case 'raise-ticket':     return <RaiseTicketPage     onNavigate={navigate} />;
+      // ──────────────────────────────────────────────────────────
       case 'dashboard':        return <DashboardPage      onNavigate={navigate} />;
       case 'vms':              return <VirtualMachinesPage onNavigate={navigate} />;
       case 'vm-detail':        return <VMDetailPage        vmId={selectedItemId}  onNavigate={navigate} />;
@@ -7961,7 +10273,10 @@ export function ServicePortal() {
       case 'add-access-point':      return <AddAccessPointPage     fsId={selectedItemId}  onNavigate={navigate} />;
       case 'object-storage-archival': return <GenericPage title="Object Storage Archival" subtitle="Long-term archival storage at reduced cost"     icon={<StorageSvg />}    ctaLabel="Create Archive"        onNavigate={navigate} />;
       case 'container-registry': return <GenericPage title="Container Registry" subtitle="Store and manage Docker container images"                 icon={<ContainerSvg />}  ctaLabel="Create Registry"       onNavigate={navigate} />;
-      case 'security-groups':  return <GenericPage title="Security Groups"    subtitle="Virtual firewalls controlling inbound and outbound traffic" icon={<ShieldSvg />}     ctaLabel="Create Security Group" onNavigate={navigate} />;
+      case 'security-groups':        return <SecurityGroupsPage        onNavigate={navigate} />;
+      case 'create-security-group':  return <CreateSecurityGroupPage  onNavigate={navigate} />;
+      case 'security-group-detail':  return <SecurityGroupDetailPage  sgId={selectedItemId}  onNavigate={navigate} />;
+      case 'create-sg-rule':         return <CreateSGRulePage         sgId={selectedItemId}  onNavigate={navigate} />;
       case 'load-balancers':     return <LoadBalancerPage         onNavigate={navigate} />;
       case 'create-lb':          return <CreateLoadBalancerPage  onNavigate={navigate} />;
       case 'lb-detail':          return <LoadBalancerDetailPage  lbId={selectedItemId}  onNavigate={navigate} />;
@@ -7969,31 +10284,47 @@ export function ServicePortal() {
       case 'vs-detail':          return <VirtualServerDetailPage vsId={selectedItemId}  onNavigate={navigate} />;
       case 'configure-pool':     return <ConfigurePoolPage       vsId={selectedItemId}  onNavigate={navigate} />;
       case 'configure-routing':  return <ConfigureRoutingPage    vsId={selectedItemId}  onNavigate={navigate} />;
-      case 'nat-gateway':      return <GenericPage title="NAT Gateway"        subtitle="Allow private subnet resources to access the internet"      icon={<NetworkSvg />}    ctaLabel="Allocate Public IP"    onNavigate={navigate} />;
+      case 'nat-gateway':        return <NATGatewayPage      onNavigate={navigate} />;
+      case 'allocate-public-ip': return <AllocatePublicIPPage onNavigate={navigate} />;
+      case 'nat-detail':         return <NATDetailPage        natId={selectedItemId} onNavigate={navigate} />;
+      case 'add-policy-rule':    return <AddPolicyRulePage    natId={selectedItemId} onNavigate={navigate} />;
       case 'security':         return <GenericPage title="Cyber Security"     subtitle="VAPT, WAAP and SOC services for comprehensive threat protection" icon={<ShieldSvg />} ctaLabel="Request Service"       onNavigate={navigate} />;
       case 'managed-database': return <GenericPage title="Managed Database"   subtitle="Fully managed MongoDB with automated scaling and built-in backup" icon={<StorageSvg />} ctaLabel="Create Database"      onNavigate={navigate} />;
       case 'dns':              return <GenericPage title="DNS Management"     subtitle="Manage DNS zones and resource records for domain resolution" icon={<NetworkSvg />}    ctaLabel="Create DNS Zone"       onNavigate={navigate} />;
       case 'quota':            return <GenericPage title="Quota"              subtitle="View quota utilisation and request increases"               icon={<ActivitySvg />}                                    onNavigate={navigate} />;
       case 'users':            return <GenericPage title="Users"              subtitle="Manage user access and roles within this project"           icon={<UsersIcon />}                                      onNavigate={navigate} />;
       case 'cloud-accounts':   return <GenericPage title="Cloud Accounts"     subtitle="Connect external cloud provider credentials"                icon={<NetworkSvg />}    ctaLabel="Add Cloud Account"     onNavigate={navigate} />;
-      case 'tenant-dashboard': return <GenericPage title="Tenant Dashboard"   subtitle="Centralised activity log for all events in this tenant"    icon={<DashboardSvg />}                                   onNavigate={navigate} />;
-      default:                 return <DashboardPage onNavigate={navigate} />;
+      case 'tenant-dashboard':   return <GenericPage title="Tenant Dashboard"   subtitle="Centralised activity log for all events in this tenant"    icon={<DashboardSvg />}                                   onNavigate={navigate} />;
+      case 'admin-dashboards':   return <AdminDashboardsPage onNavigate={navigate} />;
+      default:                   return <DashboardPage onNavigate={navigate} />;
     }
   };
 
   return (
     <div className="app-shell">
-      <Sidebar
-        activeId={activeId}
-        onNavigate={handleNavigate}
-        collapsed={collapsed}
-        onToggleCollapse={() => setCollapsed(p => !p)}
-      />
+      {supportMode ? (
+        <SupportSidebar
+          activeId={activeId}
+          onNavigate={(id) => { setActiveId(id); }}
+          onBack={() => { setSupportMode(false); setActiveId('dashboard'); }}
+          collapsed={collapsed}
+          onToggleCollapse={() => setCollapsed(p => !p)}
+        />
+      ) : (
+        <Sidebar
+          activeId={activeId}
+          onNavigate={handleNavigate}
+          collapsed={collapsed}
+          onToggleCollapse={() => setCollapsed(p => !p)}
+          adminMode={adminMode}
+        />
+      )}
       <div className="app-main">
         <Header
           organization={{ name: 'Acme Corp', projectName: 'Production' }}
           region={{ flag: '🇮🇳', label: 'ap-south-1' }}
           user={{ initials: 'JD', name: 'John Doe' }}
+          onAdminToggle={setAdminMode}
         />
         <main className="app-content">
           {renderPage()}

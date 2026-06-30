@@ -79,6 +79,7 @@ const NAV_ITEMS = [
   {
     section: 'ADMIN',
     items: [
+      { id: 'admin-dashboards', label: 'Dashboards',       icon: <AdminDashIcon />, path: '/admin-dashboards' },
       { id: 'projects',         label: 'Projects',         icon: <ProjectsIcon />,  path: '/projects' },
       { id: 'metering',         label: 'Metering',         icon: <MeteringIcon />,  path: '/metering' },
       { id: 'quota',            label: 'Quota',            icon: <QuotaIcon />,     path: '/quota' },
@@ -89,14 +90,13 @@ const NAV_ITEMS = [
   },
 ];
 
+
 // ─── Component ───────────────────────────────────────────────────────────────
-export function Sidebar({ activeId, onNavigate, collapsed, onToggleCollapse }) {
-  const [expandedItems, setExpandedItems] = useState(['storage', 'networking']);
+export function Sidebar({ activeId, onNavigate, collapsed, onToggleCollapse, adminMode }) {
+  const [expandedItems, setExpandedItems] = useState(['compute']);
 
   const toggleExpand = (id) => {
-    setExpandedItems((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
+    setExpandedItems(prev => prev.includes(id) ? [] : [id]);
   };
 
   const handleItemClick = (item) => {
@@ -174,10 +174,12 @@ export function Sidebar({ activeId, onNavigate, collapsed, onToggleCollapse }) {
       <nav className="sidebar-nav">
         {NAV_ITEMS.map((section, si) => {
           if (section.section) {
+            if (adminMode && section.section === 'RESOURCES') return null;
+            if (!adminMode && section.section === 'ADMIN') return null;
             return (
-              <div key={si} className="sidebar-section">
+              <div key={si} className={`sidebar-section${section.section === 'ADMIN' && adminMode ? ' sidebar-section--admin' : ''}`}>
                 {!collapsed && (
-                  <span className="sidebar-section-label">{section.section}</span>
+                  <span className="sidebar-section-label">{section.section}{section.section === 'ADMIN' && adminMode && <span className="sidebar-admin-indicator"> ●</span>}</span>
                 )}
                 {section.items.map((item) => renderItem(item))}
               </div>
@@ -201,6 +203,13 @@ export function Sidebar({ activeId, onNavigate, collapsed, onToggleCollapse }) {
 }
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
+function AdminDashIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 20V10M12 20V4M6 20v-6"/>
+    </svg>
+  );
+}
 function DashboardIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -354,6 +363,85 @@ function CoredgeLogoMark() {
         fill="none"
       />
       <circle cx="20" cy="8" r="3" fill="url(#cg)" />
+    </svg>
+  );
+}
+
+// ─── Support Centre Secondary Sidebar ────────────────────────────────────────
+export function SupportSidebar({ activeId, onNavigate, onBack, collapsed, onToggleCollapse }) {
+  const NAV = [
+    { id: 'support-overview', label: 'Overview', icon: <SuppOverviewIcon /> },
+    { id: 'support-tickets',  label: 'Tickets',  icon: <SuppTicketsIcon /> },
+  ];
+  return (
+    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`}>
+      {/* Logo */}
+      <div className="sidebar-logo">
+        <div className="sidebar-logo-mark"><CoredgeLogoMark /></div>
+        {!collapsed && <span className="sidebar-logo-wordmark">COREDGE</span>}
+      </div>
+
+      {/* Back to Home */}
+      <button className="sidebar-back-btn" onClick={onBack} title="Back to Home">
+        <SuppBackIcon />
+        {!collapsed && <span className="sidebar-back-btn__label">Back to Home</span>}
+      </button>
+
+      {/* Nav */}
+      <nav className="sidebar-nav">
+        <div className="sidebar-section">
+          {!collapsed && <span className="sidebar-section-label">SUPPORT CENTRE</span>}
+          {NAV.map(item => (
+            <div key={item.id} className="sidebar-nav-group">
+              <button
+                className={`sidebar-nav-item${activeId === item.id ? ' sidebar-nav-item--active' : ''}`}
+                onClick={() => onNavigate(item.id)}
+                title={collapsed ? item.label : undefined}
+              >
+                <span className="sidebar-nav-icon">{item.icon}</span>
+                {!collapsed && <span className="sidebar-nav-label">{item.label}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
+      </nav>
+
+      {/* Collapse toggle */}
+      <button className="sidebar-collapse-btn" onClick={onToggleCollapse}
+        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+        <CollapseIcon flipped={collapsed} />
+        <span className="sidebar-collapse-label">{collapsed ? 'Expand' : 'Collapse'}</span>
+      </button>
+    </aside>
+  );
+}
+
+// ─── Support sidebar icons ────────────────────────────────────────────────────
+function SuppBackIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="15 18 9 12 15 6"/>
+    </svg>
+  );
+}
+function SuppOverviewIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="7" height="7" rx="1"/>
+      <rect x="14" y="3" width="7" height="7" rx="1"/>
+      <rect x="3" y="14" width="7" height="7" rx="1"/>
+      <rect x="14" y="14" width="7" height="7" rx="1"/>
+    </svg>
+  );
+}
+function SuppTicketsIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="16" y1="13" x2="8" y2="13"/>
+      <line x1="16" y1="17" x2="8" y2="17"/>
+      <line x1="10" y1="9" x2="8" y2="9"/>
     </svg>
   );
 }
